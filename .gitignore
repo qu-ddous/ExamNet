@@ -1,0 +1,21 @@
+# Python
+backend/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+
+# Node / Electron / Vite
+desktop/node_modules/
+desktop/dist/
+desktop/dist-electron/
+desktop/release/
+desktop/sidecars/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,1209 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Database,
+  Download,
+  FileSpreadsheet,
+  LayoutDashboard,
+  Network,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Server,
+  Settings,
+  ShieldAlert,
+  Square,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import { MetricCard } from "../../components/MetricCard";
+import { NavItem, StudioShell } from "../../components/StudioShell";
+import { teacherApi } from "../../services/api";
+import type {
+  ExamResultsResponse,
+  ExcelPreviewReport,
+  LiveCandidate,
+  TeacherQuestion,
+  TeacherSnapshot,
+} from "../../types/examnet";
+
+const TEACHER_NAV: NavItem[] = [
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    icon: LayoutDashboard,
+    badgeColor: "bg-indigo-500/20 text-indigo-300",
+    activeBadgeColor: "bg-indigo-600 text-white",
+  },
+  {
+    id: "banks",
+    label: "Question Banks",
+    icon: BookOpen,
+    badgeColor: "bg-blue-500/20 text-blue-300",
+    activeBadgeColor: "bg-blue-600 text-white",
+  },
+  {
+    id: "exams",
+    label: "Exam Control",
+    icon: Play,
+    badgeColor: "bg-violet-500/20 text-violet-300",
+    activeBadgeColor: "bg-violet-600 text-white",
+  },
+  {
+    id: "monitor",
+    label: "Live Monitor",
+    icon: Activity,
+    badgeColor: "bg-amber-500/20 text-amber-300",
+    activeBadgeColor: "bg-amber-600 text-white",
+  },
+  {
+    id: "results",
+    label: "Results & Export",
+    icon: FileSpreadsheet,
+    badgeColor: "bg-emerald-500/20 text-emerald-300",
+    activeBadgeColor: "bg-emerald-600 text-white",
+  },
+  {
+    id: "network",
+    label: "LAN & Network",
+    icon: Network,
+    badgeColor: "bg-sky-500/20 text-sky-300",
+    activeBadgeColor: "bg-sky-600 text-white",
+  },
+  {
+    id: "settings",
+    label: "Logs & Backup",
+    icon: Settings,
+    badgeColor: "bg-slate-500/20 text-slate-300",
+    activeBadgeColor: "bg-slate-700 text-white",
+  },
+];
+
+function formatDuration(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export const TeacherApp: React.FC = () => {
+  const [tab, setTab] = useState("dashboard");
+  const [snapshot, setSnapshot] = useState<TeacherSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Network config state
+  const [tcpPort, setTcpPort] = useState(9000);
+  const [udpEnabled, setUdpEnabled] = useState(true);
+
+  // Excel import wizard state
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewReport, setPreviewReport] = useState<ExcelPreviewReport | null>(null);
+  const [bankNameInput, setBankNameInput] = useState("");
+  const [selectedBankId, setSelectedBankId] = useState<string | null>(null);
+  const [bankQuestions, setBankQuestions] = useState<TeacherQuestion[]>([]);
+
+  // Exam builder state
+  const [examTitle, setExamTitle] = useState("CSC-334 Practical Quiz");
+  const [examDesc, setExamDesc] = useState("Read each question carefully. Third violation auto-submits.");
+  const [examBankId, setExamBankId] = useState("");
+  const [examQCount, setExamQCount] = useState(10);
+  const [examDurationMin, setExamDurationMin] = useState(15);
+  const [shuffleQ, setShuffleQ] = useState(true);
+  const [shuffleOpt, setShuffleOpt] = useState(true);
+  const [violationThreshold, setViolationThreshold] = useState(3);
+
+  // Live monitor state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [drawerCandidate, setDrawerCandidate] = useState<Record<string, unknown> | null>(null);
+
+  // Results & Logs
+  const [resultsExamId, setResultsExamId] = useState<string>("");
+  const [resultsData, setResultsData] = useState<ExamResultsResponse | null>(null);
+  const [logsData, setLogsData] = useState<{ audit_logs: Record<string, unknown>[]; connection_logs: Record<string, unknown>[] } | null>(null);
+
+  const notify = (type: "ok" | "err", text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4500);
+  };
+
+  const refresh = async () => {
+    try {
+      const snap = await teacherApi.getSnapshot();
+      setSnapshot(snap);
+      if (!examBankId && snap.question_banks.length > 0) {
+        setExamBankId(snap.question_banks[0].id);
+      }
+      if (!resultsExamId && snap.exams.length > 0) {
+        setResultsExamId(snap.exams[0].id);
+      }
+      setLoading(false);
+    } catch (err) {
+      setLoading(false);
+      // Sidecar may still be booting on first frame
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 3000);
+    const ws = teacherApi.connectWs(() => {
+      refresh();
+    });
+    return () => {
+      clearInterval(timer);
+      ws.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tab === "results" && resultsExamId) {
+      teacherApi.getExamResults(resultsExamId).then(setResultsData).catch(() => {});
+    }
+    if (tab === "settings") {
+      teacherApi.getLogs().then(setLogsData).catch(() => {});
+    }
+  }, [tab, resultsExamId]);
+
+  const activeExam = snapshot?.active_exam ?? null;
+  const server = snapshot?.server;
+  const candidates = snapshot?.candidates ?? [];
+
+  const filteredCandidates = useMemo(() => {
+    return candidates.filter((c) => {
+      const q = searchQuery.toLowerCase();
+      const matchText =
+        !q ||
+        c.student_name.toLowerCase().includes(q) ||
+        c.roll_number.toLowerCase().includes(q) ||
+        c.client_ip.includes(q);
+      const matchStatus =
+        statusFilter === "all" ||
+        c.exam_status === statusFilter ||
+        (statusFilter === "violations" && c.violation_count > 0) ||
+        (statusFilter === "disconnected" && c.connection_status === "disconnected");
+      return matchText && matchStatus;
+    });
+  }, [candidates, searchQuery, statusFilter]);
+
+  const handleStartStopServer = async () => {
+    try {
+      if (server?.tcp_running) {
+        await teacherApi.stopServer();
+        notify("ok", "Exam TCP server stopped.");
+      } else {
+        await teacherApi.startServer(tcpPort, udpEnabled);
+        notify("ok", `Exam TCP server listening on port ${tcpPort}.`);
+      }
+      await refresh();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Failed to toggle server");
+    }
+  };
+
+  const handlePreviewFile = async (file: File) => {
+    setSelectedFile(file);
+    setBankNameInput(file.name.replace(/\.(xlsx|xls)$/i, ""));
+    try {
+      const rep = await teacherApi.previewExcel(file);
+      setPreviewReport(rep);
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Excel preview failed");
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!selectedFile) return;
+    try {
+      const res = await teacherApi.importExcel(selectedFile, bankNameInput);
+      notify("ok", `Imported ${res.valid_rows} valid questions (${res.invalid_rows} skipped).`);
+      setSelectedFile(null);
+      setPreviewReport(null);
+      await refresh();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Import failed");
+    }
+  };
+
+  const handleCreateExam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const created = await teacherApi.createExam({
+        title: examTitle,
+        description: examDesc,
+        question_bank_id: examBankId,
+        question_count: examQCount,
+        duration_seconds: examDurationMin * 60,
+        shuffle_questions: shuffleQ,
+        shuffle_options: shuffleOpt,
+        violation_threshold: violationThreshold,
+        auto_submit_on_violation_threshold: true,
+        allow_reconnect: true,
+      });
+      notify("ok", `Created exam "${created.title}". Open registration when ready.`);
+      await refresh();
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Failed to create exam");
+    }
+  };
+
+  const openCandidateDrawer = async (c: LiveCandidate) => {
+    try {
+      const detail = await teacherApi.getCandidateDetail(c.session_id);
+      setDrawerCandidate(detail);
+    } catch (err: unknown) {
+      notify("err", err instanceof Error ? err.message : "Failed to load candidate detail");
+    }
+  };
+
+  return (
+    <StudioShell
+      appName="ExamNet"
+      appSubtitle="Offline Assessment Server"
+      versionLabel="v1.0.0"
+      navItems={TEACHER_NAV}
+      activeTab={tab}
+      onTabChange={setTab}
+      statusPillText={
+        server?.tcp_running
+          ? `TCP :${server.tcp_port} | ${server.connected_sockets} Clients`
+          : "TCP Server Stopped"
+      }
+      statusPillHealthy={Boolean(server?.tcp_running)}
+      onOpenSettings={() => setTab("settings")}
+    >
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 border ${
+            toast.type === "ok"
+              ? "bg-emerald-50 text-emerald-900 border-emerald-200"
+              : "bg-rose-50 text-rose-900 border-rose-200"
+          }`}
+        >
+          {toast.type === "ok" ? (
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 text-rose-600" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {loading && !snapshot ? (
+        <div className="bg-white rounded-2xl p-10 text-center border border-slate-200">
+          <RefreshCw className="h-6 w-6 animate-spin text-indigo-600 mx-auto mb-2" />
+          <p className="text-sm text-slate-600">Connecting to local ExamNet Teacher sidecar...</p>
+        </div>
+      ) : null}
+
+      {/* T02: DASHBOARD */}
+      {tab === "dashboard" && snapshot && (
+        <div className="space-y-6">
+          {/* Hero Banner Card matching screenshot hierarchy with Midnight Indigo tint */}
+          <div className="bg-gradient-to-r from-indigo-50 via-blue-50/70 to-white rounded-2xl border border-indigo-100 p-5 flex flex-wrap items-center justify-between gap-4 shadow-card">
+            <div className="flex items-center gap-4">
+              <div className="h-12 w-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/30 shrink-0">
+                <Server className="h-6 w-6" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-slate-900">ExamNet Assessment Control Studio</h1>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  100% offline LAN multithreaded TCP server with authoritative SQLite grading &amp; live invigilation.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setTab("banks")}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 shadow-sm flex items-center gap-2"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-indigo-600" />
+                Import Questions
+              </button>
+              <button
+                onClick={handleStartStopServer}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-md flex items-center gap-2 transition ${
+                  server?.tcp_running
+                    ? "bg-rose-600 hover:bg-rose-700 shadow-rose-500/25"
+                    : "bg-indigo-600 hover:bg-indigo-700 shadow-indigo-500/25"
+                }`}
+              >
+                {server?.tcp_running ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {server?.tcp_running ? "Stop TCP Server" : "Start TCP Server"}
+              </button>
+            </div>
+          </div>
+
+          {/* 6 KPI Metric Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+            <MetricCard
+              label="TCP Listener"
+              value={server?.tcp_running ? `:${server.tcp_port}` : "Stopped"}
+              subtitle={server?.udp_enabled ? "UDP Discovery On" : "Manual IP Mode"}
+              icon={Server}
+              iconBg={server?.tcp_running ? "bg-emerald-600 shadow-emerald-500/30" : "bg-slate-600"}
+              accentBarColor={server?.tcp_running ? "bg-emerald-500" : "bg-slate-400"}
+            />
+            <MetricCard
+              label="Connected Sockets"
+              value={server?.connected_sockets ?? 0}
+              subtitle="Active TCP workers"
+              icon={Network}
+              iconBg="bg-blue-600 shadow-blue-500/30"
+              accentBarColor="bg-blue-500"
+            />
+            <MetricCard
+              label="Registered"
+              value={activeExam?.registered_count ?? 0}
+              subtitle={activeExam ? activeExam.title : "No active exam"}
+              icon={Users}
+              iconBg="bg-indigo-600 shadow-indigo-500/30"
+              accentBarColor="bg-indigo-500"
+            />
+            <MetricCard
+              label="Active Examinees"
+              value={activeExam?.active_count ?? 0}
+              subtitle={activeExam ? `Status: ${activeExam.status}` : "Idle"}
+              icon={Activity}
+              iconBg="bg-amber-500 shadow-amber-500/30"
+              accentBarColor="bg-amber-500"
+            />
+            <MetricCard
+              label="Submitted"
+              value={activeExam?.submitted_count ?? 0}
+              subtitle="Graded on host"
+              icon={CheckCircle2}
+              iconBg="bg-emerald-600 shadow-emerald-500/30"
+              accentBarColor="bg-emerald-500"
+            />
+            <MetricCard
+              label="Question Banks"
+              value={snapshot.question_banks.length}
+              subtitle={`${snapshot.exams.length} configured exams`}
+              icon={BookOpen}
+              iconBg="bg-violet-600 shadow-violet-500/30"
+              accentBarColor="bg-violet-500"
+            />
+          </div>
+
+          {/* 2-Column Main Workspace */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Active Exam & LAN Address */}
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-slate-900 flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-indigo-600" />
+                  Active Exam &amp; Candidate Snapshot
+                </h2>
+                <button
+                  onClick={() => setTab("exams")}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                >
+                  Open Exam Control →
+                </button>
+              </div>
+
+              {activeExam ? (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">{activeExam.title}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      {activeExam.question_count} Questions • {Math.round(activeExam.duration_seconds / 60)} min •
+                      Violation limit: {activeExam.violation_threshold}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-700 uppercase">
+                      {activeExam.status.replace("_", " ")}
+                    </span>
+                    <span className="font-mono text-lg font-bold text-slate-900">
+                      {formatDuration(activeExam.remaining_seconds)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                  No exam is currently open for registration or running. Go to <strong>Exam Control</strong> to create and open an exam.
+                </div>
+              )}
+
+              {/* Mini Candidate Matrix */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-2 font-semibold">Roll No</th>
+                      <th className="py-2 font-semibold">Candidate</th>
+                      <th className="py-2 font-semibold">IP Address</th>
+                      <th className="py-2 font-semibold">Status</th>
+                      <th className="py-2 font-semibold">Violations</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {candidates.slice(0, 6).map((c) => (
+                      <tr key={c.session_id} className="hover:bg-slate-50">
+                        <td className="py-2.5 font-mono font-semibold text-slate-800">{c.roll_number}</td>
+                        <td className="py-2.5 text-slate-700">{c.student_name}</td>
+                        <td className="py-2.5 font-mono text-slate-500">{c.client_ip}</td>
+                        <td className="py-2.5">
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">
+                            {c.exam_status}
+                          </span>
+                        </td>
+                        <td className="py-2.5">
+                          <span
+                            className={`font-semibold ${
+                              c.violation_count > 0 ? "text-rose-600" : "text-slate-500"
+                            }`}
+                          >
+                            {c.violation_count}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {candidates.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-400">
+                          No candidates connected yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Recent Events & LAN Interfaces */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
+              <h2 className="font-semibold text-slate-900 flex items-center gap-2">
+                <Network className="h-4 w-4 text-blue-600" />
+                LAN Host Addresses
+              </h2>
+              <div className="space-y-2">
+                {snapshot.interfaces.map((iface) => (
+                  <div
+                    key={iface.ip}
+                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70 text-xs"
+                  >
+                    <span className="text-slate-500 truncate">{iface.interface}</span>
+                    <span className="font-mono font-bold text-indigo-700">
+                      {iface.ip}:{server?.tcp_port ?? 9000}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <h3 className="font-semibold text-slate-900 text-sm pt-2">Recent Events</h3>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {snapshot.recent_events.slice(0, 10).map((ev, i) => (
+                  <div key={i} className="text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                    <div className="font-semibold text-slate-800">{ev.event_type}</div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {JSON.stringify(ev.payload)}
+                    </div>
+                  </div>
+                ))}
+                {snapshot.recent_events.length === 0 && (
+                  <p className="text-xs text-slate-400">No events recorded yet.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* T03 & T04: QUESTION BANKS & EXCEL IMPORT WIZARD */}
+      {tab === "banks" && snapshot && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Excel Question Bank Import Wizard</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Required columns: <code className="bg-slate-100 px-1.5 py-0.5 rounded">Question</code>,{" "}
+                  <code className="bg-slate-100 px-1.5 py-0.5 rounded">OptionA</code>–
+                  <code className="bg-slate-100 px-1.5 py-0.5 rounded">OptionD</code>,{" "}
+                  <code className="bg-slate-100 px-1.5 py-0.5 rounded">Answer</code> (A/B/C/D).
+                </p>
+              </div>
+              <label className="cursor-pointer px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm flex items-center gap-2">
+                <Plus className="h-4 w-4" />
+                Select Excel File (.xlsx)
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handlePreviewFile(f);
+                  }}
+                />
+              </label>
+            </div>
+
+            {previewReport && (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">{previewReport.filename}</div>
+                    <div className="text-xs text-slate-600">
+                      Total: {previewReport.total_rows} •{" "}
+                      <span className="text-emerald-700 font-semibold">Valid: {previewReport.valid_count}</span> •{" "}
+                      <span className="text-rose-700 font-semibold">Invalid: {previewReport.invalid_count}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={bankNameInput}
+                      onChange={(e) => setBankNameInput(e.target.value)}
+                      placeholder="Question Bank Name"
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                    <button
+                      disabled={previewReport.valid_count === 0}
+                      onClick={handleConfirmImport}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                    >
+                      Confirm Import ({previewReport.valid_count})
+                    </button>
+                  </div>
+                </div>
+
+                {previewReport.errors.length > 0 && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 space-y-1.5 max-h-48 overflow-y-auto">
+                    <div className="text-xs font-bold text-rose-800">Row-Level Validation Errors (Not Skipped Silently):</div>
+                    {previewReport.errors.map((err, i) => (
+                      <div key={i} className="text-xs text-rose-700">
+                        <strong>Row {err.row_number}:</strong> {err.reason} — <em>{err.suggestion}</em>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
+              <h3 className="font-bold text-sm text-slate-900">Imported Question Banks</h3>
+              {snapshot.question_banks.map((b) => (
+                <div
+                  key={b.id}
+                  onClick={() => {
+                    setSelectedBankId(b.id);
+                    teacherApi.listBankQuestions(b.id).then(setBankQuestions).catch(() => {});
+                  }}
+                  className={`p-3 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+                    selectedBankId === b.id
+                      ? "border-indigo-500 bg-indigo-50/50"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">{b.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {b.valid_rows} valid / {b.invalid_rows} invalid
+                    </div>
+                  </div>
+                  <button
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      await teacherApi.deleteBank(b.id);
+                      if (selectedBankId === b.id) setBankQuestions([]);
+                      refresh();
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-rose-600"
+                    title="Delete bank"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+              {snapshot.question_banks.length === 0 && (
+                <p className="text-xs text-slate-400">No question banks imported yet.</p>
+              )}
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
+              <h3 className="font-bold text-sm text-slate-900">Questions Preview (Teacher Key Visible)</h3>
+              <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                {bankQuestions.map((q, idx) => (
+                  <div key={q.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-semibold text-slate-900">
+                        {idx + 1}. {q.question_text}
+                      </div>
+                      <button
+                        onClick={async () => {
+                          await teacherApi.toggleQuestion(q.id, !q.active);
+                          if (selectedBankId) {
+                            teacherApi.listBankQuestions(selectedBankId).then(setBankQuestions);
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                          q.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {q.active ? "Active" : "Disabled"}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {q.options.map((o) => (
+                        <div
+                          key={o.id}
+                          className={`text-xs px-2.5 py-1.5 rounded-lg border ${
+                            o.is_correct
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold"
+                              : "bg-white border-slate-200 text-slate-700"
+                          }`}
+                        >
+                          <span className="font-bold mr-1">{o.display_key}.</span>
+                          {o.option_text}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {bankQuestions.length === 0 && (
+                  <p className="text-xs text-slate-400">Select a question bank on the left to inspect questions.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* T05 & T08: EXAM BUILDER & CONTROL ROOM */}
+      {tab === "exams" && snapshot && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form
+            onSubmit={handleCreateExam}
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4"
+          >
+            <h2 className="font-bold text-sm text-slate-900">Create New Exam</h2>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Exam Title</label>
+              <input
+                required
+                value={examTitle}
+                onChange={(e) => setExamTitle(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Instructions</label>
+              <textarea
+                rows={2}
+                value={examDesc}
+                onChange={(e) => setExamDesc(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Question Bank</label>
+              <select
+                required
+                value={examBankId}
+                onChange={(e) => setExamBankId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+              >
+                <option value="">Select bank...</option>
+                {snapshot.question_banks.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.valid_rows} Qs)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Questions</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={examQCount}
+                  onChange={(e) => setExamQCount(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Minutes</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={480}
+                  value={examDurationMin}
+                  onChange={(e) => setExamDurationMin(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Max Violations</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={violationThreshold}
+                  onChange={(e) => setViolationThreshold(Number(e.target.value))}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+              </div>
+            </div>
+            <div className="space-y-2 text-xs text-slate-700">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={shuffleQ} onChange={(e) => setShuffleQ(e.target.checked)} />
+                Shuffle question order per student
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={shuffleOpt} onChange={(e) => setShuffleOpt(e.target.checked)} />
+                Shuffle options per student
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={!examBankId}
+              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+            >
+              Create Exam
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
+            <h2 className="font-bold text-sm text-slate-900">Exam Control Room</h2>
+            <div className="space-y-3">
+              {snapshot.exams.map((ex) => (
+                <div key={ex.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-sm text-slate-900">{ex.title}</div>
+                      <div className="text-xs text-slate-500">
+                        {ex.question_count} Qs • {Math.round(ex.duration_seconds / 60)} min • Registered:{" "}
+                        {ex.registered_count} • Submitted: {ex.submitted_count}
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 uppercase">
+                      {ex.status.replace("_", " ")}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {ex.status === "ready" && (
+                      <button
+                        onClick={async () => {
+                          if (!server?.tcp_running) {
+                            await teacherApi.startServer(tcpPort, udpEnabled);
+                          }
+                          await teacherApi.openRegistration(ex.id);
+                          notify("ok", "Registration opened for students.");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                      >
+                        Open Registration
+                      </button>
+                    )}
+                    {(ex.status === "ready" || ex.status === "registration_open") && (
+                      <button
+                        onClick={async () => {
+                          if (!server?.tcp_running) {
+                            await teacherApi.startServer(tcpPort, udpEnabled);
+                          }
+                          await teacherApi.startExam(ex.id);
+                          notify("ok", "Exam started! Quizzes dispatched to waiting students.");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                      >
+                        Start Exam Now
+                      </button>
+                    )}
+                    {ex.status === "running" && (
+                      <>
+                        <button
+                          onClick={async () => {
+                            await teacherApi.extendExam(ex.id, 300);
+                            notify("ok", "Extended exam deadline by +5 minutes.");
+                            refresh();
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
+                        >
+                          +5 Min Time
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await teacherApi.finishExam(ex.id);
+                            notify("ok", "Exam finished and remaining sessions graded.");
+                            refresh();
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                        >
+                          Finish Exam
+                        </button>
+                      </>
+                    )}
+                    {ex.status === "finished" && (
+                      <button
+                        onClick={() => {
+                          setResultsExamId(ex.id);
+                          setTab("results");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold"
+                      >
+                        View Results
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {snapshot.exams.length === 0 && (
+                <p className="text-xs text-slate-400">Create an exam on the left to begin.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* T07: LIVE CANDIDATE MONITOR */}
+      {tab === "monitor" && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-bold text-sm text-slate-900">Live Candidate Matrix ({filteredCandidates.length})</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name, roll, IP..."
+                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+                />
+              </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+              >
+                <option value="all">All Candidates</option>
+                <option value="waiting">Waiting</option>
+                <option value="active">Active</option>
+                <option value="submitted">Submitted</option>
+                <option value="auto_submitted">Auto-Submitted</option>
+                <option value="violations">Has Violations</option>
+                <option value="disconnected">Disconnected</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-2.5 px-2">Roll No</th>
+                  <th className="py-2.5 px-2">Candidate Name</th>
+                  <th className="py-2.5 px-2">IP Address</th>
+                  <th className="py-2.5 px-2">Connection</th>
+                  <th className="py-2.5 px-2">Exam Status</th>
+                  <th className="py-2.5 px-2">Progress</th>
+                  <th className="py-2.5 px-2">Remaining</th>
+                  <th className="py-2.5 px-2">Violations</th>
+                  <th className="py-2.5 px-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredCandidates.map((c) => (
+                  <tr key={c.session_id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-2 font-mono font-bold text-slate-800">{c.roll_number}</td>
+                    <td className="py-2.5 px-2 font-medium text-slate-800">{c.student_name}</td>
+                    <td className="py-2.5 px-2 font-mono text-slate-500">{c.client_ip}</td>
+                    <td className="py-2.5 px-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          c.connection_status === "connected"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {c.connection_status}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-800">
+                        {c.exam_status}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      {c.answered_count}/{c.total_questions}
+                    </td>
+                    <td className="py-2.5 px-2 font-mono">{formatDuration(c.remaining_seconds)}</td>
+                    <td className="py-2.5 px-2">
+                      <span
+                        className={`inline-flex items-center gap-1 font-bold ${
+                          c.violation_count >= 3
+                            ? "text-rose-600"
+                            : c.violation_count > 0
+                            ? "text-amber-600"
+                            : "text-slate-500"
+                        }`}
+                      >
+                        {c.violation_count > 0 && <ShieldAlert className="h-3.5 w-3.5" />}
+                        {c.violation_count}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <button
+                        onClick={() => openCandidateDrawer(c)}
+                        className="text-indigo-600 hover:underline font-semibold"
+                      >
+                        Inspect
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {filteredCandidates.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-slate-400">
+                      No matching candidates.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* T09: RESULTS & EXPORT */}
+      {tab === "results" && snapshot && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <label className="text-xs font-semibold text-slate-600">Select Exam:</label>
+              <select
+                value={resultsExamId}
+                onChange={(e) => setResultsExamId(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+              >
+                {snapshot.exams.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.title} ({ex.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {resultsExamId && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => teacherApi.downloadExport(resultsExamId, "csv")}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+                <button
+                  onClick={() => teacherApi.downloadExport(resultsExamId, "xlsx")}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Excel (.xlsx)
+                </button>
+              </div>
+            )}
+          </div>
+
+          {resultsData && (
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">Candidates</div>
+                  <div className="text-lg font-bold">{resultsData.total_candidates}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">Submitted</div>
+                  <div className="text-lg font-bold text-emerald-700">{resultsData.submitted_count}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">Auto-Submitted</div>
+                  <div className="text-lg font-bold text-amber-700">{resultsData.auto_submitted_count}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">Average Score</div>
+                  <div className="text-lg font-bold text-indigo-700">{resultsData.average_score}</div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <th className="py-2">Roll No</th>
+                      <th className="py-2">Student Name</th>
+                      <th className="py-2">Status</th>
+                      <th className="py-2">Correct</th>
+                      <th className="py-2">Incorrect</th>
+                      <th className="py-2">Unanswered</th>
+                      <th className="py-2">Violations</th>
+                      <th className="py-2">Score</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {resultsData.results.map((r) => (
+                      <tr key={r.session_id}>
+                        <td className="py-2 font-mono font-bold">{r.roll_number}</td>
+                        <td className="py-2">{r.student_name}</td>
+                        <td className="py-2">{r.status}</td>
+                        <td className="py-2 text-emerald-700 font-semibold">{r.correct_count}</td>
+                        <td className="py-2 text-rose-700">{r.incorrect_count}</td>
+                        <td className="py-2 text-slate-500">{r.unanswered_count}</td>
+                        <td className="py-2">{r.violation_count}</td>
+                        <td className="py-2 font-bold text-indigo-700">
+                          {r.score} / {r.total_marks}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* T01 & T06: LAN & NETWORK */}
+      {tab === "network" && snapshot && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
+            <h2 className="font-bold text-sm text-slate-900">TCP Server &amp; Discovery Settings</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">TCP Listening Port</label>
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={tcpPort}
+                  onChange={(e) => setTcpPort(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                />
+              </div>
+              <div className="flex items-end pb-2">
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={udpEnabled}
+                    onChange={(e) => setUdpEnabled(e.target.checked)}
+                  />
+                  Enable UDP LAN Discovery (Port 9001)
+                </label>
+              </div>
+            </div>
+            <button
+              onClick={handleStartStopServer}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold text-white ${
+                server?.tcp_running ? "bg-rose-600" : "bg-indigo-600"
+              }`}
+            >
+              {server?.tcp_running ? "Stop Server" : "Start Server"}
+            </button>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
+            <h2 className="font-bold text-sm text-slate-900">Offline LAN &amp; Firewall Guidance</h2>
+            <ul className="text-xs text-slate-600 space-y-2 list-disc pl-4">
+              <li>No internet connection is required at runtime.</li>
+              <li>Ensure Teacher and Student PCs are on the same local subnet (Ethernet switch or Wi-Fi without AP client isolation).</li>
+              <li>Allow inbound TCP on port <strong>{tcpPort}</strong> (and UDP <strong>9001</strong> for auto-discovery) in Windows Defender Firewall on the Teacher host.</li>
+              <li>If UDP broadcast is blocked by your router, students can enter the Teacher LAN IP and port manually.</li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* T10: LOGS & BACKUP */}
+      {tab === "settings" && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="font-bold text-sm text-slate-900">Database Backup &amp; Storage</h2>
+              <p className="text-xs text-slate-500">Data directory: {server?.data_dir}</p>
+            </div>
+            <button
+              onClick={async () => {
+                const res = await teacherApi.backupDb();
+                notify("ok", `SQLite backup created at ${res.backup_path}`);
+              }}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-2"
+            >
+              <Database className="h-4 w-4" />
+              Create SQLite Backup
+            </button>
+          </div>
+
+          {logsData && (
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
+              <h3 className="font-bold text-sm text-slate-900">Recent Audit Logs</h3>
+              <div className="max-h-72 overflow-y-auto space-y-1.5 text-xs">
+                {logsData.audit_logs.map((l, i) => (
+                  <div key={i} className="p-2 rounded-lg bg-slate-50 border border-slate-100 flex justify-between gap-2">
+                    <span className="font-semibold text-slate-800">{String(l.action)}</span>
+                    <span className="text-slate-500 truncate">{String(l.details)}</span>
+                    <span className="font-mono text-[11px] text-slate-400 shrink-0">{String(l.occurred_at)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Candidate Detail Drawer */}
+      {drawerCandidate && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex justify-end">
+          <div className="w-full max-w-md bg-white h-full shadow-2xl p-6 overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="font-bold text-base text-slate-900">{String(drawerCandidate.student_name)}</h3>
+                <p className="text-xs text-slate-500 font-mono">
+                  {String(drawerCandidate.roll_number)} • {String(drawerCandidate.client_ip)}
+                </p>
+              </div>
+              <button onClick={() => setDrawerCandidate(null)} className="p-1.5 rounded-lg hover:bg-slate-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="text-xs space-y-2">
+              <div>
+                <strong>Exam Status:</strong> {String(drawerCandidate.exam_status)}
+              </div>
+              <div>
+                <strong>Violations:</strong> {String(drawerCandidate.violation_count)}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-700 uppercase">Violation Timeline</h4>
+              {(drawerCandidate.violations as Array<Record<string, unknown>>)?.map((v, i) => (
+                <div key={i} className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
+                  <div className="font-semibold text-rose-900">
+                    #{String(v.count_after_event)} — {String(v.type)}
+                  </div>
+                  <div className="text-[11px] text-rose-700">{String(v.occurred_at)}</div>
+                </div>
+              ))}
+              {(!(drawerCandidate.violations as unknown[]) || (drawerCandidate.violations as unknown[]).length === 0) && (
+                <p className="text-xs text-slate-400">No violations recorded.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </StudioShell>
+  );
+};
