@@ -34,8 +34,10 @@ class CreateExamRequest(BaseModel):
     shuffle_questions: bool = True
     shuffle_options: bool = True
     violation_threshold: int = Field(default=3, ge=0, le=20)
-    auto_submit_on_violation_threshold: bool = True
+    auto_submit_on_violation_threshold: bool = False
     allow_reconnect: bool = True
+    require_explanation: bool = False
+    min_explanation_words: int = Field(default=20, ge=1, le=500)
 
 
 class ToggleQuestionRequest(BaseModel):
@@ -326,6 +328,29 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
             return exam_service.get_candidate_detail(session_id)
         except ExamNetError as exc:
             raise HTTPException(status_code=404, detail=exc.message) from exc
+
+    @app.post("/sessions/{session_id}/resume", dependencies=[Depends(verify_token)])
+    def resume_session(session_id: str) -> dict[str, Any]:
+        try:
+            res = exam_service.resume_session(session_id)
+            tcp_server.send_session_resumed(session_id)
+            return res
+        except ExamNetError as exc:
+            raise HTTPException(status_code=404, detail=exc.message) from exc
+
+    @app.post("/sessions/{session_id}/reject", dependencies=[Depends(verify_token)])
+    def reject_session(session_id: str) -> dict[str, Any]:
+        try:
+            res = exam_service.reject_session(session_id)
+            tcp_server.send_session_rejected(session_id, res)
+            return res
+        except ExamNetError as exc:
+            raise HTTPException(status_code=404, detail=exc.message) from exc
+
+    @app.post("/database/clear", dependencies=[Depends(verify_token)])
+    def clear_database() -> dict[str, str]:
+        exam_service.clear_database()
+        return {"status": "cleared"}
 
     @app.get("/exams/{exam_id}/results", dependencies=[Depends(verify_token)])
     def exam_results(exam_id: str) -> dict[str, Any]:

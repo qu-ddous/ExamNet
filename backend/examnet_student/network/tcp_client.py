@@ -18,6 +18,7 @@ from examnet_shared.framing import recv_frame, send_frame
 from examnet_shared.protocol import (
     AnswerItem,
     MessageType,
+    ProgressUpdatePayload,
     ProtocolEnvelope,
     ReconnectPayload,
     RegisterPayload,
@@ -43,6 +44,9 @@ class StudentRuntimeState:
     session_status: str = "unregistered"  # unregistered | waiting | active | submitted | auto_submitted
     quiz: dict[str, Any] | None = None
     local_answers: dict[str, str | None] = field(default_factory=dict)  # question_id -> option_id (unconfirmed)
+    local_explanations: dict[str, str] = field(default_factory=dict)  # question_id -> explanation_text
+    current_question_index: int = 0
+    pause_reason: str | None = None
     answers_confirmed_by_server: bool = False
     submission_status: str = "none"  # none | submitting | accepted | rejected | pending_confirmation
     submission_result: dict[str, Any] | None = None
@@ -97,6 +101,9 @@ class StudentTCPClient:
                 "session_status": s.session_status,
                 "quiz": s.quiz,
                 "local_answers": dict(s.local_answers),
+                "local_explanations": dict(s.local_explanations),
+                "current_question_index": s.current_question_index,
+                "pause_reason": s.pause_reason,
                 "answers_confirmed_by_server": s.answers_confirmed_by_server,
                 "submission_status": s.submission_status,
                 "submission_result": s.submission_result,
@@ -152,14 +159,49 @@ class StudentTCPClient:
 
         return self.snapshot()
 
-    def select_answer(self, question_id: str, option_id: str | None) -> dict[str, Any]:
+    def select_answer(
+        self,
+        question_id: str,
+        option_id: str | None,
+        explanation_text: str | None = None,
+        current_question_index: int | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
-            if self._state.session_status in ("submitted", "auto_submitted"):
+            if self._state.session_status in ("submitted", "auto_submitted", "rejected", "paused_violation"):
                 return self.snapshot()
-            self._state.local_answers[question_id] = option_id
+            if question_id:
+                self._state.local_answers[question_id] = option_id
+                if explanation_text is not None:
+                    self._state.local_explanations[question_id] = explanation_text
+            if current_question_index is not None:
+                self._state.current_question_index = max(0, current_question_index)
             self._state.answers_confirmed_by_server = False
             self._save_recovery_locked()
+            token = self._state.session_token
+            cur_idx = self._state.current_question_index
+            answers = [
+                AnswerItem(
+                    question_id=qid,
+                    selected_option_id=oid,
+                    explanation_text=self._state.local_explanations.get(qid),
+                )
+                for qid, oid in self._state.local_answers.items()
+            ]
+        if token and self._state.connection_state == "connected":
+            try:
+                self._send_raw(
+                    make_envelope(
+                        MessageType.PROGRESS_UPDATE,
+                        ProgressUpdatePayload(current_question_index=cur_idx, answers=answers),
+                        session_token=token,
+                    )
+                )
+            except OSError:
+                pass
         return self.snapshot()
+
+    def set_current_question(self, current_question_index: int) -> dict[str, Any]:
+        return self.select_answer("", None, current_question_index=current_question_index)
 
     def report_violation(self, violation_type: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:
@@ -188,7 +230,11 @@ class StudentTCPClient:
             self._state.pending_submission_id = sub_id
             self._state.submission_status = "submitting"
             answers = [
-                AnswerItem(question_id=qid, selected_option_id=oid)
+                AnswerItem(
+                    question_id=qid,
+                    selected_option_id=oid,
+                    explanation_text=self._state.local_explanations.get(qid),
+                )
                 for qid, oid in self._state.local_answers.items()
             ]
             payload = SubmitPayload(
@@ -322,15 +368,27 @@ class StudentTCPClient:
                 elif action == "VIOLATION":
                     self._state.violation_count = int(p.get("violation_count", self._state.violation_count))
                     self._state.violation_threshold = int(p.get("threshold", self._state.violation_threshold))
-                    if p.get("auto_submitted"):
-                        self._state.session_status = "auto_submitted"
-                        self._state.submission_status = "accepted"
+                    if p.get("paused"):
+                        self._state.session_status = "paused_violation"
+                        self._state.pause_reason = p.get("pause_reason") or "Violation detected"
                 elif action == "SUBMIT":
                     self._state.submission_status = "accepted"
                     self._state.answers_confirmed_by_server = True
                     self._state.session_status = p.get("status", "submitted")
                     self._state.submission_result = p
                     self._clear_recovery()
+
+            elif env.type == MessageType.SESSION_RESUMED:
+                self._state.session_status = "active"
+                self._state.pause_reason = None
+
+            elif env.type == MessageType.SESSION_REJECTED:
+                self._state.session_status = "rejected"
+                self._state.submission_status = "accepted"
+                self._state.answers_confirmed_by_server = True
+                self._state.submission_result = p
+                self._state.pause_reason = p.get("reason")
+                self._clear_recovery()
 
             elif env.type == MessageType.QUIZ:
                 self._state.quiz = p

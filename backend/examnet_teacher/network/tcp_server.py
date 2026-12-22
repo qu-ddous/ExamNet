@@ -16,6 +16,7 @@ from examnet_shared.framing import recv_frame, send_frame
 from examnet_shared.protocol import (
     ErrorPayload,
     MessageType,
+    ProgressUpdatePayload,
     ProtocolEnvelope,
     ReconnectPayload,
     RegisterPayload,
@@ -251,6 +252,8 @@ class TeacherTCPServer:
                 self._on_time_sync(conn, env)
             elif env.type == MessageType.SUBMISSION_STATUS:
                 self._on_submission_status(conn, env)
+            elif env.type == MessageType.PROGRESS_UPDATE:
+                self._on_progress_update(conn, env)
             elif env.type == MessageType.VIOLATION:
                 self._on_violation(conn, env)
             elif env.type == MessageType.SUBMIT:
@@ -391,6 +394,15 @@ class TeacherTCPServer:
             )
         )
 
+    def _on_progress_update(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
+        session_id = self._require_authenticated_session(conn, env)
+        req = ProgressUpdatePayload.model_validate(env.payload)
+        self.exam_service.update_progress(
+            session_id=session_id,
+            current_question_index=req.current_question_index,
+            answers=req.answers,
+        )
+
     def _on_violation(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
         session_id = self._require_authenticated_session(conn, env)
         req = ViolationPayload.model_validate(env.payload)
@@ -476,3 +488,19 @@ class TeacherTCPServer:
             conns = list(self._clients.values())
         msg = make_envelope(MessageType.FINISH_EXAM, {"exam_id": exam_id})
         return sum(1 for c in conns if c.send(msg))
+
+    def send_session_resumed(self, session_id: str) -> bool:
+        with self._clients_lock:
+            cid = self._session_to_conn.get(session_id)
+            conn = self._clients.get(cid) if cid else None
+        if not conn:
+            return False
+        return conn.send(make_envelope(MessageType.SESSION_RESUMED, {"session_id": session_id}))
+
+    def send_session_rejected(self, session_id: str, result_snapshot: dict[str, Any]) -> bool:
+        with self._clients_lock:
+            cid = self._session_to_conn.get(session_id)
+            conn = self._clients.get(cid) if cid else None
+        if not conn:
+            return False
+        return conn.send(make_envelope(MessageType.SESSION_REJECTED, result_snapshot))

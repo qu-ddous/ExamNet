@@ -32,8 +32,10 @@ class RegisterRequest(BaseModel):
 
 
 class SelectAnswerRequest(BaseModel):
-    question_id: str = Field(min_length=1, max_length=128)
+    question_id: str = Field(default="", max_length=128)
     option_id: str | None = Field(default=None, max_length=128)
+    explanation_text: str | None = Field(default=None, max_length=5000)
+    current_question_index: int | None = Field(default=None, ge=0)
 
 
 class ViolationReportRequest(BaseModel):
@@ -133,7 +135,12 @@ def create_student_app(config: StudentConfig | None = None) -> FastAPI:
 
     @app.post("/answers/select", dependencies=[Depends(verify_token)])
     def select_answer(body: SelectAnswerRequest) -> dict[str, Any]:
-        return client.select_answer(body.question_id, body.option_id)
+        return client.select_answer(
+            body.question_id,
+            body.option_id,
+            explanation_text=body.explanation_text,
+            current_question_index=body.current_question_index,
+        )
 
     @app.post("/violations/report", dependencies=[Depends(verify_token)])
     def report_violation(body: ViolationReportRequest) -> dict[str, Any]:

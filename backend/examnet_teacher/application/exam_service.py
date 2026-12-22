@@ -284,8 +284,10 @@ class ExamService:
         shuffle_questions: bool = True,
         shuffle_options: bool = True,
         violation_threshold: int = 3,
-        auto_submit_on_violation_threshold: bool = True,
+        auto_submit_on_violation_threshold: bool = False,
         allow_reconnect: bool = True,
+        require_explanation: bool = False,
+        min_explanation_words: int = 20,
     ) -> dict[str, Any]:
         if not title.strip():
             raise ExamNetError(ErrorCode.INVALID_MESSAGE, "Exam title is required")
@@ -311,7 +313,9 @@ class ExamService:
                 duration_seconds=duration_seconds,
                 status="ready",
                 violation_threshold=max(0, violation_threshold),
-                auto_submit_on_violation_threshold=(auto_submit_on_violation_threshold and violation_threshold > 0),
+                auto_submit_on_violation_threshold=False,
+                require_explanation=require_explanation,
+                min_explanation_words=max(1, min_explanation_words),
                 shuffle_questions=shuffle_questions,
                 shuffle_options=shuffle_options,
                 allow_reconnect=allow_reconnect,
@@ -392,6 +396,8 @@ class ExamService:
             "status": exam.status,
             "violation_threshold": exam.violation_threshold,
             "auto_submit_on_violation_threshold": exam.auto_submit_on_violation_threshold,
+            "require_explanation": exam.require_explanation,
+            "min_explanation_words": exam.min_explanation_words,
             "shuffle_questions": exam.shuffle_questions,
             "shuffle_options": exam.shuffle_options,
             "allow_reconnect": exam.allow_reconnect,
@@ -898,12 +904,106 @@ class ExamService:
                 remaining_seconds=remaining,
                 deadline_utc=deadline.isoformat().replace("+00:00", "Z"),
                 violation_threshold=exam.violation_threshold,
+                require_explanation=exam.require_explanation,
+                min_explanation_words=exam.min_explanation_words,
                 questions=quiz_questions,
             )
 
     # ------------------------------------------------------------------
-    # Violations & Auto-Submit
+    # Live Progress, Violations (Pause/Resume/Reject)
     # ------------------------------------------------------------------
+
+    def update_progress(
+        self,
+        *,
+        session_id: str,
+        current_question_index: int,
+        answers: list[AnswerItem],
+    ) -> dict[str, Any]:
+        with self.db.write_session() as session:
+            es = session.scalars(
+                select(ExamSession)
+                .where(ExamSession.id == session_id)
+                .options(selectinload(ExamSession.exam), selectinload(ExamSession.student))
+            ).first()
+            if not es:
+                raise ExamNetError(ErrorCode.SESSION_UNAUTHORIZED, "Session not found")
+            if es.status in ("submitted", "auto_submitted", "rejected"):
+                return {"answered_count": es.answered_count}
+
+            es.current_question_index = max(0, current_question_index)
+            es.last_seen_at = _utcnow()
+
+            exam_questions = session.scalars(
+                select(ExamQuestion)
+                .where(ExamQuestion.exam_id == es.exam_id)
+                .options(selectinload(ExamQuestion.question).selectinload(Question.options))
+            ).all()
+            valid_q_map = {eq.question_id: eq for eq in exam_questions}
+
+            existing_answers = {
+                sa.question_id: sa
+                for sa in session.scalars(
+                    select(StudentAnswer).where(StudentAnswer.session_id == session_id)
+                ).all()
+            }
+
+            for item in answers:
+                if item.question_id not in valid_q_map:
+                    continue
+                sa = existing_answers.get(item.question_id)
+                if not sa:
+                    sa = StudentAnswer(
+                        session_id=session_id,
+                        question_id=item.question_id,
+                        selected_option_id=item.selected_option_id,
+                        explanation_text=item.explanation_text,
+                    )
+                    session.add(sa)
+                    existing_answers[item.question_id] = sa
+                else:
+                    sa.selected_option_id = item.selected_option_id
+                    sa.explanation_text = item.explanation_text
+                    sa.received_at = _utcnow()
+
+            answered = 0
+            live_correct = 0
+            live_incorrect = 0
+            for qid, eq in valid_q_map.items():
+                sa = existing_answers.get(qid)
+                if not sa or sa.selected_option_id is None:
+                    continue
+                answered += 1
+                correct_opt = next((o for o in eq.question.options if o.is_correct), None)
+                expl_ok = True
+                if es.exam.require_explanation:
+                    words = len((sa.explanation_text or "").split())
+                    expl_ok = words >= es.exam.min_explanation_words
+                if correct_opt and correct_opt.id == sa.selected_option_id and expl_ok:
+                    live_correct += 1
+                else:
+                    live_incorrect += 1
+
+            es.answered_count = answered
+            es.live_correct_count = live_correct
+            es.live_incorrect_count = live_incorrect
+            roll = es.student.roll_number
+
+        self.event_bus.publish(
+            "student.progress_updated",
+            {
+                "session_id": session_id,
+                "roll_number": roll,
+                "current_question_index": current_question_index,
+                "answered_count": answered,
+                "live_correct_count": live_correct,
+                "live_incorrect_count": live_incorrect,
+            },
+        )
+        return {
+            "current_question_index": current_question_index,
+            "answered_count": answered,
+        }
 
     def record_violation(
         self,
@@ -933,12 +1033,16 @@ class ExamService:
                     "session_id": session_id,
                     "violation_count": es.violation_count,
                     "threshold": es.exam.violation_threshold,
-                    "auto_submitted": es.status == "auto_submitted",
+                    "paused": es.status == "paused_violation",
+                    "pause_reason": es.pause_reason,
+                    "auto_submitted": False,
                     "duplicate": True,
                 }
 
             es.violation_count += 1
             new_count = es.violation_count
+            detail_str = str((details or {}).get("detail", "")).strip()
+            reason_label = f"{violation_type}: {detail_str}" if detail_str else violation_type
             session.add(
                 Violation(
                     session_id=session_id,
@@ -950,24 +1054,12 @@ class ExamService:
                 )
             )
 
-            auto_submitted = False
-            if (
-                es.exam.violation_threshold > 0
-                and es.exam.auto_submit_on_violation_threshold
-                and new_count >= es.exam.violation_threshold
-                and es.status in ("active", "waiting")
-            ):
-                self._grade_and_persist_locked(
-                    session=session,
-                    exam=es.exam,
-                    exam_session=es,
-                    submission_id=f"auto-violation-{event_id}",
-                    answers=pending_answers or [],
-                    is_auto_submit=True,
-                    reason=f"violation_threshold_reached:{violation_type}",
-                    bypass_deadline=True,
-                )
-                auto_submitted = True
+            # Pause student exam immediately on violation and wait for Teacher approval/rejection
+            paused = False
+            if es.status == "active" and es.exam.violation_threshold != 0:
+                es.status = "paused_violation"
+                es.pause_reason = reason_label
+                paused = True
 
             roll = es.student.roll_number
             threshold = es.exam.violation_threshold
@@ -978,24 +1070,82 @@ class ExamService:
                 "session_id": session_id,
                 "roll_number": roll,
                 "violation_type": violation_type,
+                "pause_reason": reason_label,
+                "paused": paused,
                 "violation_count": new_count,
                 "threshold": threshold,
-                "auto_submitted": auto_submitted,
             },
         )
-        if auto_submitted:
-            self.event_bus.publish(
-                "student.auto_submitted",
-                {"session_id": session_id, "roll_number": roll, "reason": "violation_threshold"},
-            )
 
         return {
             "session_id": session_id,
             "violation_count": new_count,
             "threshold": threshold,
-            "auto_submitted": auto_submitted,
+            "paused": paused,
+            "pause_reason": reason_label if paused else None,
+            "auto_submitted": False,
             "duplicate": False,
         }
+
+    def resume_session(self, session_id: str) -> dict[str, Any]:
+        with self.db.write_session() as session:
+            es = session.scalars(
+                select(ExamSession)
+                .where(ExamSession.id == session_id)
+                .options(selectinload(ExamSession.student))
+            ).first()
+            if not es:
+                raise ExamNetError(ErrorCode.SESSION_UNAUTHORIZED, "Session not found")
+            if es.status == "paused_violation":
+                es.status = "active"
+                es.pause_reason = None
+                session.add(
+                    AuditLog(
+                        actor_type="teacher",
+                        action="session.resumed",
+                        entity_type="exam_session",
+                        entity_id=session_id,
+                    )
+                )
+            roll = es.student.roll_number
+
+        self.event_bus.publish("session.resumed", {"session_id": session_id, "roll_number": roll})
+        return {"session_id": session_id, "status": "active"}
+
+    def reject_session(self, session_id: str) -> dict[str, Any]:
+        with self.db.write_session() as session:
+            es = session.scalars(
+                select(ExamSession)
+                .where(ExamSession.id == session_id)
+                .options(selectinload(ExamSession.exam), selectinload(ExamSession.student))
+            ).first()
+            if not es:
+                raise ExamNetError(ErrorCode.SESSION_UNAUTHORIZED, "Session not found")
+            if es.status in ("submitted", "auto_submitted", "rejected"):
+                existing_sub = session.scalars(
+                    select(Submission).where(Submission.session_id == session_id)
+                ).first()
+                if existing_sub:
+                    return json.loads(existing_sub.result_snapshot)
+
+            snapshot = self._grade_and_persist_locked(
+                session=session,
+                exam=es.exam,
+                exam_session=es,
+                submission_id=f"teacher-reject-{session_id}",
+                answers=[],
+                is_auto_submit=False,
+                final_status_override="rejected",
+                reason=es.pause_reason or "rejected_by_teacher",
+                bypass_deadline=True,
+            )
+            roll = es.student.roll_number
+
+        self.event_bus.publish(
+            "session.rejected",
+            {"session_id": session_id, "roll_number": roll, "score": snapshot["score"]},
+        )
+        return snapshot
 
     # ------------------------------------------------------------------
     # Idempotent Submission & Server-Authoritative Grading
@@ -1083,15 +1233,27 @@ class ExamService:
         is_auto_submit: bool,
         reason: str | None,
         bypass_deadline: bool,
+        final_status_override: str | None = None,
     ) -> dict[str, Any]:
         exam_questions = session.scalars(
             select(ExamQuestion)
             .where(ExamQuestion.exam_id == exam.id)
             .options(selectinload(ExamQuestion.question).selectinload(Question.options))
+            .order_by(ExamQuestion.canonical_position.asc())
         ).all()
         valid_q_map = {eq.question_id: eq for eq in exam_questions}
 
-        answer_by_q: dict[str, str | None] = {}
+        existing_saved = {
+            sa.question_id: sa
+            for sa in session.scalars(
+                select(StudentAnswer).where(StudentAnswer.session_id == exam_session.id)
+            ).all()
+        }
+
+        answer_by_q: dict[str, tuple[str | None, str | None]] = {
+            qid: (sa.selected_option_id, sa.explanation_text)
+            for qid, sa in existing_saved.items()
+        }
         for item in answers:
             if item.question_id not in valid_q_map:
                 raise ExamNetError(
@@ -1105,9 +1267,9 @@ class ExamService:
                         ErrorCode.INVALID_QUESTION_OR_OPTION,
                         f"Option '{item.selected_option_id}' is not valid for question '{item.question_id}'",
                     )
-            answer_by_q[item.question_id] = item.selected_option_id
+            answer_by_q[item.question_id] = (item.selected_option_id, item.explanation_text)
 
-        final_status = "auto_submitted" if is_auto_submit else "submitted"
+        final_status = final_status_override or ("auto_submitted" if is_auto_submit else "submitted")
         sub = Submission(
             session_id=exam_session.id,
             idempotency_key=submission_id,
@@ -1124,32 +1286,65 @@ class ExamService:
         score = 0.0
         total_marks = 0.0
         answered_count = 0
+        review_items: list[dict[str, Any]] = []
 
         for qid, eq in valid_q_map.items():
             total_marks += eq.marks
-            sel_opt_id = answer_by_q.get(qid)
+            sel_opt_id, expl_text = answer_by_q.get(qid, (None, None))
+            opt_map = {o.id: o for o in eq.question.options}
+            correct_opt = next((o for o in eq.question.options if o.is_correct), None)
+            sel_opt = opt_map.get(sel_opt_id) if sel_opt_id else None
+
+            words_count = len((expl_text or "").split())
+            explanation_valid = (not exam.require_explanation) or (words_count >= exam.min_explanation_words)
+            is_q_correct = False
+
             if sel_opt_id is None:
                 unanswered_count += 1
             else:
                 answered_count += 1
-                correct_opt = next((o for o in eq.question.options if o.is_correct), None)
-                if correct_opt and correct_opt.id == sel_opt_id:
+                if correct_opt and correct_opt.id == sel_opt_id and explanation_valid:
                     correct_count += 1
                     score += eq.marks
+                    is_q_correct = True
                 else:
                     incorrect_count += 1
 
-            session.add(
-                StudentAnswer(
-                    session_id=exam_session.id,
-                    question_id=qid,
-                    selected_option_id=sel_opt_id,
-                    submission_id=sub.id,
-                )
+            review_items.append(
+                {
+                    "question_id": qid,
+                    "question_text": eq.question.question_text,
+                    "selected_option_text": sel_opt.option_text if sel_opt else None,
+                    "correct_option_text": correct_opt.option_text if correct_opt else "",
+                    "is_correct": is_q_correct,
+                    "explanation_text": expl_text,
+                    "explanation_valid": explanation_valid,
+                    "explanation_words": words_count,
+                }
             )
 
+            sa = existing_saved.get(qid)
+            if sa:
+                sa.selected_option_id = sel_opt_id
+                sa.explanation_text = expl_text
+                sa.submission_id = sub.id
+                sa.received_at = _utcnow()
+            else:
+                session.add(
+                    StudentAnswer(
+                        session_id=exam_session.id,
+                        question_id=qid,
+                        selected_option_id=sel_opt_id,
+                        explanation_text=expl_text,
+                        submission_id=sub.id,
+                    )
+                )
+
         exam_session.status = final_status
+        exam_session.pause_reason = None
         exam_session.answered_count = answered_count
+        exam_session.live_correct_count = correct_count
+        exam_session.live_incorrect_count = incorrect_count
 
         result = ExamResult(
             exam_id=exam.id,
@@ -1173,7 +1368,10 @@ class ExamService:
             "unanswered_count": unanswered_count,
             "score": score,
             "total_marks": total_marks,
+            "require_explanation": exam.require_explanation,
+            "min_explanation_words": exam.min_explanation_words,
             "reason": reason,
+            "review": review_items,
         }
         sub.result_snapshot = json.dumps(snapshot)
 
@@ -1221,7 +1419,11 @@ class ExamService:
                     "exam_status": s.status,
                     "answered_count": s.answered_count,
                     "total_questions": total_q,
-                    "remaining_seconds": 0 if s.status in ("submitted", "auto_submitted") else remaining,
+                    "current_question_index": s.current_question_index,
+                    "live_correct_count": s.live_correct_count,
+                    "live_incorrect_count": s.live_incorrect_count,
+                    "pause_reason": s.pause_reason,
+                    "remaining_seconds": 0 if s.status in ("submitted", "auto_submitted", "rejected") else remaining,
                     "violation_count": s.violation_count,
                     "last_seen_at": _ensure_utc(s.last_seen_at).isoformat(),
                 }
@@ -1249,6 +1451,44 @@ class ExamService:
                 .order_by(ConnectionLog.occurred_at.desc())
             ).all()
 
+            q_orders = session.scalars(
+                select(SessionQuestionOrder)
+                .where(SessionQuestionOrder.session_id == session_id)
+                .order_by(SessionQuestionOrder.display_position.asc())
+            ).all()
+            saved_answers = {
+                sa.question_id: sa
+                for sa in session.scalars(
+                    select(StudentAnswer).where(StudentAnswer.session_id == session_id)
+                ).all()
+            }
+            exam_qs = {
+                eq.question_id: eq.question
+                for eq in session.scalars(
+                    select(ExamQuestion)
+                    .where(ExamQuestion.exam_id == s.exam_id)
+                    .options(selectinload(ExamQuestion.question).selectinload(Question.options))
+                ).all()
+            }
+            question_tracking = []
+            for qo in q_orders:
+                q_obj = exam_qs.get(qo.question_id)
+                if not q_obj:
+                    continue
+                sa = saved_answers.get(qo.question_id)
+                correct_opt = next((o for o in q_obj.options if o.is_correct), None)
+                is_corr = bool(sa and sa.selected_option_id and correct_opt and sa.selected_option_id == correct_opt.id)
+                question_tracking.append(
+                    {
+                        "display_position": qo.display_position,
+                        "question_text": q_obj.question_text,
+                        "is_current": qo.display_position == s.current_question_index,
+                        "answered": bool(sa and sa.selected_option_id is not None),
+                        "is_correct": is_corr,
+                        "explanation_words": len((sa.explanation_text or "").split()) if sa else 0,
+                    }
+                )
+
             return {
                 "session_id": s.id,
                 "student_name": s.student.display_name,
@@ -1256,9 +1496,14 @@ class ExamService:
                 "client_ip": s.client_ip,
                 "connection_status": s.connection_status,
                 "exam_status": s.status,
+                "pause_reason": s.pause_reason,
+                "current_question_index": s.current_question_index,
+                "live_correct_count": s.live_correct_count,
+                "live_incorrect_count": s.live_incorrect_count,
                 "violation_count": s.violation_count,
                 "connected_at": _ensure_utc(s.connected_at).isoformat(),
                 "last_seen_at": _ensure_utc(s.last_seen_at).isoformat(),
+                "question_tracking": question_tracking,
                 "violations": [
                     {
                         "id": v.id,
@@ -1392,3 +1637,7 @@ class ExamService:
                     for c in conns
                 ],
             }
+
+    def clear_database(self) -> None:
+        self.db.clear_all_data()
+        self.event_bus.publish("database.cleared", {})

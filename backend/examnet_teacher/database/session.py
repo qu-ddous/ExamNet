@@ -42,8 +42,36 @@ class DatabaseManager:
             cursor.close()
 
     def init_schema(self) -> None:
-        """Create tables if they do not exist (Alembic-compatible baseline)."""
+        """Create tables if they do not exist and apply additive column migrations."""
         Base.metadata.create_all(bind=self.engine)
+        # Safe additive column upgrades for existing local SQLite DBs
+        additive_cols = [
+            ("exams", "require_explanation", "BOOLEAN DEFAULT 0"),
+            ("exams", "min_explanation_words", "INTEGER DEFAULT 20"),
+            ("exam_sessions", "current_question_index", "INTEGER DEFAULT 0"),
+            ("exam_sessions", "live_correct_count", "INTEGER DEFAULT 0"),
+            ("exam_sessions", "live_incorrect_count", "INTEGER DEFAULT 0"),
+            ("exam_sessions", "pause_reason", "VARCHAR(256)"),
+            ("student_answers", "explanation_text", "TEXT"),
+        ]
+        with self._write_lock:
+            with self.engine.begin() as conn:
+                for table, col, col_type in additive_cols:
+                    existing = {
+                        row[1]
+                        for row in conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+                    }
+                    if col not in existing:
+                        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
+
+    def clear_all_data(self) -> None:
+        """Delete all rows from all tables cleanly inside a serialized write transaction."""
+        with self._write_lock:
+            with self.engine.begin() as conn:
+                conn.exec_driver_sql("PRAGMA foreign_keys=OFF;")
+                for table in reversed(Base.metadata.sorted_tables):
+                    conn.execute(table.delete())
+                conn.exec_driver_sql("PRAGMA foreign_keys=ON;")
 
     @contextmanager
     def read_session(self) -> Iterator[Session]:

@@ -1,5 +1,7 @@
 # Python
 backend/.venv/
+backend/build/
+*.spec
 **/__pycache__/
 *.pyc
 *.pyo

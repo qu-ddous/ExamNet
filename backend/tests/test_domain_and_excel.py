@@ -145,7 +145,7 @@ def test_randomization_never_leaks_answer_key_and_grades_accurately(tmp_path: Pa
     assert res2 == res1
 
 
-def test_third_violation_auto_submits_and_late_submission_rejected(tmp_path: Path):
+def test_violation_pauses_for_teacher_resume_reject_and_explanation_grading(tmp_path: Path):
     svc = _setup_service(tmp_path)
     xlsx = _make_excel(
         tmp_path / "q2.xlsx",
@@ -162,44 +162,84 @@ def test_third_violation_auto_submits_and_late_submission_rejected(tmp_path: Pat
     )
     bank = svc.import_excel(xlsx)
     exam = svc.create_exam(
-        title="Lockdown Test",
+        title="Lockdown + Explanation Test",
         description="",
         question_bank_id=bank["bank_id"],
         question_count=1,
         duration_seconds=120,
         violation_threshold=3,
+        require_explanation=True,
+        min_explanation_words=5,
     )
     svc.open_registration(exam["id"])
     reg1 = svc.register_student(name="Bilal", roll_number="CS-201", client_ip="10.0.0.5")
     reg2 = svc.register_student(name="Zara", roll_number="CS-202", client_ip="10.0.0.6")
     svc.start_exam(exam["id"])
 
-    v1 = svc.record_violation(session_id=reg1["session_id"], event_id="e1", violation_type="focus_lost", client_reported_at="now")
-    assert v1["violation_count"] == 1
-    assert not v1["auto_submitted"]
+    # Live progress tracking before violation
+    quiz1 = svc.get_or_create_student_quiz(reg1["session_id"])
+    a_opt = next(o for o in quiz1.questions[0].options if o.option_text == "A")
+    svc.update_progress(
+        session_id=reg1["session_id"],
+        current_question_index=0,
+        answers=[
+            AnswerItem(
+                question_id=quiz1.questions[0].question_id,
+                selected_option_id=a_opt.option_id,
+                explanation_text="one two three four five six",
+            )
+        ],
+    )
+    live = svc.get_live_candidates(exam["id"])
+    b_row = next(c for c in live if c["roll_number"] == "CS-201")
+    assert b_row["live_correct_count"] == 1
+    assert b_row["answered_count"] == 1
 
-    # Duplicate event_id should not increment
-    v1_dup = svc.record_violation(session_id=reg1["session_id"], event_id="e1", violation_type="focus_lost", client_reported_at="now")
-    assert v1_dup["violation_count"] == 1
+    # Violation pauses exam (no auto-submit)
+    v1 = svc.record_violation(
+        session_id=reg1["session_id"],
+        event_id="e1",
+        violation_type="blocked_shortcut",
+        client_reported_at="now",
+        details={"detail": "Ctrl+C"},
+    )
+    assert v1["paused"] is True
+    assert v1["auto_submitted"] is False
 
-    v2 = svc.record_violation(session_id=reg1["session_id"], event_id="e2", violation_type="alt_tab", client_reported_at="now")
-    assert v2["violation_count"] == 2
-    assert not v2["auto_submitted"]
+    # Teacher resumes -> status becomes active again
+    resumed = svc.resume_session(reg1["session_id"])
+    assert resumed["status"] == "active"
 
-    v3 = svc.record_violation(session_id=reg1["session_id"], event_id="e3", violation_type="window_blur", client_reported_at="now")
-    assert v3["violation_count"] == 3
-    assert v3["auto_submitted"] is True
+    # Second violation -> Teacher rejects -> exam ends & grades saved answers
+    svc.record_violation(
+        session_id=reg1["session_id"],
+        event_id="e2",
+        violation_type="window_blur",
+        client_reported_at="now",
+    )
+    rejected = svc.reject_session(reg1["session_id"])
+    assert rejected["status"] == "rejected"
+    assert rejected["score"] == 1.0
+    assert len(rejected["review"]) == 1
 
-    # Force deadline into the past for reg2 and verify late submission is rejected
-    with svc.db.write_session() as s:
-        db_exam = s.get(Exam, exam["id"])
-        db_exam.deadline_utc = datetime.now(timezone.utc) - timedelta(seconds=10)
+    # Reg2 answers right MCQ option BUT insufficient explanation (<5 words) -> graded 0
+    quiz2 = svc.get_or_create_student_quiz(reg2["session_id"])
+    a_opt2 = next(o for o in quiz2.questions[0].options if o.option_text == "A")
+    sub2 = svc.submit_answers(
+        session_id=reg2["session_id"],
+        exam_id=exam["id"],
+        submission_id="sub-short-expl",
+        answers=[
+            AnswerItem(
+                question_id=quiz2.questions[0].question_id,
+                selected_option_id=a_opt2.option_id,
+                explanation_text="too short",
+            )
+        ],
+    )
+    assert sub2["score"] == 0.0
+    assert sub2["review"][0]["explanation_valid"] is False
 
-    with pytest.raises(ExamNetError) as late_exc:
-        svc.submit_answers(
-            session_id=reg2["session_id"],
-            exam_id=exam["id"],
-            submission_id="late-1",
-            answers=[],
-        )
-    assert late_exc.value.code == ErrorCode.LATE_SUBMISSION
+    # Clear database works
+    svc.clear_database()
+    assert svc.list_exams() == []

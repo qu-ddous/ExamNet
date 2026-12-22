@@ -81,9 +81,9 @@ export const StudentApp: React.FC = () => {
     };
   }, []);
 
-  // Sync kiosk mode with active exam state
+  // Sync kiosk mode with active or paused exam state
   useEffect(() => {
-    const active = state?.session_status === "active";
+    const active = state?.session_status === "active" || state?.session_status === "paused_violation";
     window.examnet?.setKioskMode(Boolean(active));
   }, [state?.session_status]);
 
@@ -152,8 +152,32 @@ export const StudentApp: React.FC = () => {
   };
 
   const handleSelectOption = async (questionId: string, optionId: string | null) => {
-    const updated = await studentApi.selectAnswer(questionId, optionId);
+    const expl = state?.local_explanations?.[questionId] ?? "";
+    const updated = await studentApi.selectAnswer(questionId, optionId, expl, currentIdx);
     setState(updated);
+  };
+
+  const handleExplanationChange = async (questionId: string, text: string) => {
+    if (state) {
+      setState({
+        ...state,
+        local_explanations: { ...state.local_explanations, [questionId]: text },
+      });
+    }
+    const sel = state?.local_answers?.[questionId] ?? null;
+    const updated = await studentApi.selectAnswer(questionId, sel, text, currentIdx);
+    setState(updated);
+  };
+
+  const navigateToQuestion = async (newIdx: number) => {
+    setCurrentIdx(newIdx);
+    if (state?.quiz?.questions[newIdx]) {
+      const q = state.quiz.questions[newIdx];
+      const sel = state.local_answers?.[q.question_id] ?? null;
+      const expl = state.local_explanations?.[q.question_id] ?? "";
+      const updated = await studentApi.selectAnswer(q.question_id, sel, expl, newIdx);
+      setState(updated);
+    }
   };
 
   const handleConfirmSubmit = async () => {
@@ -180,14 +204,23 @@ export const StudentApp: React.FC = () => {
     }
   };
 
-  // S06: Submission / Completion Receipt
-  if (state && (state.session_status === "submitted" || state.session_status === "auto_submitted" || state.submission_status === "accepted")) {
+  // S06: Submission / Completion Receipt + Result & Answer Review
+  if (
+    state &&
+    (state.session_status === "submitted" ||
+      state.session_status === "auto_submitted" ||
+      state.session_status === "rejected" ||
+      state.submission_status === "accepted")
+  ) {
+    const res = state.submission_result as Record<string, unknown> | null;
+    const review = (res?.review as Array<Record<string, unknown>> | undefined) ?? [];
+
     return (
       <div className="min-h-screen bg-[#F4F6FB] flex flex-col">
-        <header className="h-14 bg-[#131B2E] text-white px-6 flex items-center justify-between">
+        <header className="h-14 bg-[#131B2E] text-white px-6 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 font-bold text-sm">
             <ShieldCheck className="h-5 w-5 text-indigo-400" />
-            <span>ExamNet Candidate Client</span>
+            <span>ExamNet Candidate Result</span>
           </div>
           <button
             onClick={() => setExitModalOpen(true)}
@@ -196,25 +229,125 @@ export const StudentApp: React.FC = () => {
             Exit Application
           </button>
         </header>
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-card max-w-md w-full p-8 text-center space-y-4">
-            <div className="h-14 w-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-              <CheckCircle2 className="h-8 w-8" />
+        <div className="flex-1 overflow-y-auto p-6">
+          <div className="max-w-3xl mx-auto space-y-6">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-card p-6 text-center space-y-4">
+              <div
+                className={`h-14 w-14 rounded-2xl flex items-center justify-center mx-auto ${
+                  state.session_status === "rejected"
+                    ? "bg-rose-100 text-rose-600"
+                    : "bg-emerald-100 text-emerald-600"
+                }`}
+              >
+                {state.session_status === "rejected" ? (
+                  <AlertTriangle className="h-8 w-8" />
+                ) : (
+                  <CheckCircle2 className="h-8 w-8" />
+                )}
+              </div>
+              <h1 className="text-xl font-bold text-slate-900">
+                {state.session_status === "rejected"
+                  ? "Exam Ended by Invigilator"
+                  : state.session_status === "auto_submitted"
+                  ? "Exam Auto-Submitted (Time Expired)"
+                  : "Submission Confirmed"}
+              </h1>
+              <p className="text-xs text-slate-600">
+                <strong>{state.exam_title}</strong> • {state.student_name} ({state.roll_number})
+              </p>
+
+              {res && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-xs">
+                  <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                    <div className="text-indigo-700">Total Score</div>
+                    <div className="text-xl font-bold text-indigo-900">
+                      {String(res.score ?? 0)} / {String(res.total_marks ?? 0)}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-emerald-700">Correct</div>
+                    <div className="text-xl font-bold text-emerald-900">{String(res.correct_count ?? 0)}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                    <div className="text-rose-700">Incorrect</div>
+                    <div className="text-xl font-bold text-rose-900">{String(res.incorrect_count ?? 0)}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-slate-600">Unanswered</div>
+                    <div className="text-xl font-bold text-slate-900">{String(res.unanswered_count ?? 0)}</div>
+                  </div>
+                </div>
+              )}
             </div>
-            <h1 className="text-xl font-bold text-slate-900">
-              {state.session_status === "auto_submitted" ? "Exam Auto-Submitted" : "Submission Confirmed"}
-            </h1>
-            <p className="text-xs text-slate-600">
-              Your responses for <strong>{state.exam_title}</strong> have been durably recorded by the Teacher server.
-            </p>
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-left text-xs space-y-1.5">
-              <div><strong>Candidate:</strong> {state.student_name}</div>
-              <div><strong>Roll Number:</strong> {state.roll_number}</div>
-              <div><strong>Status:</strong> {state.session_status}</div>
-              <div><strong>Violations Recorded:</strong> {state.violation_count}</div>
-            </div>
+
+            {review.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-card p-6 space-y-4">
+                <h2 className="font-bold text-sm text-slate-900">Answer Review</h2>
+                <div className="space-y-3">
+                  {review.map((item, idx) => (
+                    <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold text-slate-900">
+                          {idx + 1}. {String(item.question_text)}
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
+                            item.is_correct ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          {item.is_correct ? "Correct" : "Incorrect"}
+                        </span>
+                      </div>
+                      <div className="text-slate-700">
+                        <strong>Your Answer:</strong>{" "}
+                        <span className={item.is_correct ? "text-emerald-700 font-semibold" : "text-rose-700 font-semibold"}>
+                          {item.selected_option_text ? String(item.selected_option_text) : "Not Answered"}
+                        </span>
+                      </div>
+                      <div className="text-emerald-800">
+                        <strong>Correct Answer:</strong> {String(item.correct_option_text)}
+                      </div>
+                      {Boolean(res?.require_explanation) && (
+                        <div className="text-[11px] text-slate-600">
+                          <strong>Explanation ({String(item.explanation_words ?? 0)} words):</strong>{" "}
+                          {item.explanation_valid ? (
+                            <span className="text-emerald-700 font-semibold">Valid</span>
+                          ) : (
+                            <span className="text-rose-600 font-semibold">
+                              Insufficient (min {String(res?.min_explanation_words ?? 20)} words required)
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
+        {/* Violation Pause Freeze Overlay */}
+        {state.session_status === "paused_violation" && (
+          <div className="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-6">
+            <div className="bg-white rounded-2xl max-w-md w-full p-7 text-center space-y-4 shadow-2xl border border-rose-200">
+              <div className="h-14 w-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+                <ShieldAlert className="h-8 w-8" />
+              </div>
+              <h3 className="font-bold text-lg text-slate-900">Exam Paused — Violation Detected</h3>
+              <p className="text-xs text-slate-600">
+                Your exam has been paused and reported to the invigilator. You cannot continue until the Teacher approves resumption.
+              </p>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-semibold">
+                Reason: {state.pause_reason || "Proctoring violation"}
+              </div>
+              <div className="text-[11px] text-slate-500 flex items-center justify-center gap-2">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                Waiting for Teacher decision...
+              </div>
+            </div>
+          </div>
+        )}
+
         {exitModalOpen && (
           <TeacherExitModal
             pin={exitPin}
@@ -228,11 +361,13 @@ export const StudentApp: React.FC = () => {
     );
   }
 
-  // S04: Active Exam Interface
-  if (state && state.session_status === "active" && state.quiz) {
+  // S04: Active Exam Interface (or Paused due to Violation)
+  if (state && (state.session_status === "active" || state.session_status === "paused_violation") && state.quiz) {
     const questions = state.quiz.questions;
     const currentQ = questions[currentIdx] ?? questions[0];
     const selectedOpt = state.local_answers[currentQ.question_id] ?? null;
+    const currentExpl = state.local_explanations?.[currentQ.question_id] ?? "";
+    const currentExplWords = currentExpl.trim() ? currentExpl.trim().split(/\s+/).length : 0;
     const answeredCount = Object.values(state.local_answers).filter(Boolean).length;
 
     return (
@@ -382,13 +517,39 @@ export const StudentApp: React.FC = () => {
                   );
                 })}
               </div>
+
+              {state.quiz.require_explanation && (
+                <div className="pt-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="font-semibold text-slate-700">
+                      Written Explanation (Required for full marks)
+                    </label>
+                    <span
+                      className={`font-semibold ${
+                        currentExplWords >= state.quiz.min_explanation_words
+                          ? "text-emerald-700"
+                          : "text-amber-700"
+                      }`}
+                    >
+                      {currentExplWords} / {state.quiz.min_explanation_words} words
+                    </span>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={currentExpl}
+                    onChange={(e) => handleExplanationChange(currentQ.question_id, e.target.value)}
+                    placeholder={`Write at least ${state.quiz.min_explanation_words} words explaining your answer...`}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="pt-6 border-t border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <button
                   disabled={currentIdx === 0}
-                  onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+                  onClick={() => navigateToQuestion(Math.max(0, currentIdx - 1))}
                   className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold disabled:opacity-40"
                 >
                   Previous
@@ -417,7 +578,7 @@ export const StudentApp: React.FC = () => {
               <div className="flex items-center gap-2">
                 {currentIdx < questions.length - 1 ? (
                   <button
-                    onClick={() => setCurrentIdx((i) => Math.min(questions.length - 1, i + 1))}
+                    onClick={() => navigateToQuestion(Math.min(questions.length - 1, currentIdx + 1))}
                     className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                   >
                     Next Question
@@ -447,7 +608,7 @@ export const StudentApp: React.FC = () => {
                   return (
                     <button
                       key={q.question_id}
-                      onClick={() => setCurrentIdx(idx)}
+                      onClick={() => navigateToQuestion(idx)}
                       className={`h-9 rounded-lg text-xs font-bold transition relative ${
                         current
                           ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
@@ -500,6 +661,28 @@ export const StudentApp: React.FC = () => {
                 >
                   Yes, Submit Now
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Violation Pause Freeze Overlay */}
+        {state.session_status === "paused_violation" && (
+          <div className="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-6">
+            <div className="bg-white rounded-2xl max-w-md w-full p-7 text-center space-y-4 shadow-2xl border border-rose-200">
+              <div className="h-14 w-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+                <ShieldAlert className="h-8 w-8" />
+              </div>
+              <h3 className="font-bold text-lg text-slate-900">Exam Paused — Violation Detected</h3>
+              <p className="text-xs text-slate-600">
+                Your exam has been paused and reported to the invigilator. You cannot continue until the Teacher approves resumption.
+              </p>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-semibold">
+                Reason: {state.pause_reason || "Proctoring violation"}
+              </div>
+              <div className="text-[11px] text-slate-500 flex items-center justify-center gap-2">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                Waiting for Teacher decision...
               </div>
             </div>
           </div>

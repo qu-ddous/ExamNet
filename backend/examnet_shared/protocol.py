@@ -32,6 +32,9 @@ class MessageType(StrEnum):
     EXTEND_TIME = "EXTEND_TIME"
     FINISH_EXAM = "FINISH_EXAM"
     SERVER_SHUTDOWN = "SERVER_SHUTDOWN"
+    PROGRESS_UPDATE = "PROGRESS_UPDATE"
+    SESSION_RESUMED = "SESSION_RESUMED"
+    SESSION_REJECTED = "SESSION_REJECTED"
 
 
 def utc_now_iso() -> str:
@@ -105,6 +108,8 @@ class QuizPayload(BaseModel):
     remaining_seconds: int = Field(ge=0)
     deadline_utc: str
     violation_threshold: int = Field(ge=0, default=3)
+    require_explanation: bool = False
+    min_explanation_words: int = Field(ge=0, default=20)
     questions: list[QuizQuestionDTO]
 
 
@@ -122,6 +127,14 @@ class AnswerItem(BaseModel):
 
     question_id: str = Field(min_length=1, max_length=128)
     selected_option_id: str | None = Field(default=None, max_length=128)
+    explanation_text: str | None = Field(default=None, max_length=5000)
+
+
+class ProgressUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_question_index: int = Field(ge=0, default=0)
+    answers: list[AnswerItem] = Field(default_factory=list, max_length=500)
 
 
 class SubmitPayload(BaseModel):

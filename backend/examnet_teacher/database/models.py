@@ -89,7 +89,9 @@ class Exam(Base):
     duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
     violation_threshold: Mapped[int] = mapped_column(Integer, default=3)
-    auto_submit_on_violation_threshold: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_submit_on_violation_threshold: Mapped[bool] = mapped_column(Boolean, default=False)
+    require_explanation: Mapped[bool] = mapped_column(Boolean, default=False)
+    min_explanation_words: Mapped[int] = mapped_column(Integer, default=20)
     shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=True)
     shuffle_options: Mapped[bool] = mapped_column(Boolean, default=True)
     allow_reconnect: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -160,6 +162,10 @@ class ExamSession(Base):
     deadline_snapshot: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     violation_count: Mapped[int] = mapped_column(Integer, default=0)
     answered_count: Mapped[int] = mapped_column(Integer, default=0)
+    current_question_index: Mapped[int] = mapped_column(Integer, default=0)
+    live_correct_count: Mapped[int] = mapped_column(Integer, default=0)
+    live_incorrect_count: Mapped[int] = mapped_column(Integer, default=0)
+    pause_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
     exam: Mapped[Exam] = relationship(back_populates="sessions")
     student: Mapped[Student] = relationship()
@@ -230,6 +236,7 @@ class StudentAnswer(Base):
     selected_option_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("options.id", ondelete="SET NULL"), nullable=True
     )
+    explanation_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     submission_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("submissions.id", ondelete="SET NULL"), nullable=True

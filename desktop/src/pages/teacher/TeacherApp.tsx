@@ -117,6 +117,8 @@ export const TeacherApp: React.FC = () => {
   const [shuffleQ, setShuffleQ] = useState(true);
   const [shuffleOpt, setShuffleOpt] = useState(true);
   const [violationThreshold, setViolationThreshold] = useState(3);
+  const [requireExplanation, setRequireExplanation] = useState(false);
+  const [minExplanationWords, setMinExplanationWords] = useState(20);
 
   // Live monitor state
   const [searchQuery, setSearchQuery] = useState("");
@@ -256,8 +258,10 @@ export const TeacherApp: React.FC = () => {
         shuffle_questions: shuffleQ,
         shuffle_options: shuffleOpt,
         violation_threshold: violationThreshold,
-        auto_submit_on_violation_threshold: true,
+        auto_submit_on_violation_threshold: false,
         allow_reconnect: true,
+        require_explanation: requireExplanation,
+        min_explanation_words: minExplanationWords,
       });
       notify("ok", `Created exam "${created.title}". Open registration when ready.`);
       await refresh();
@@ -820,6 +824,27 @@ export const TeacherApp: React.FC = () => {
                 <input type="checkbox" checked={shuffleOpt} onChange={(e) => setShuffleOpt(e.target.checked)} />
                 Shuffle options per student
               </label>
+              <label className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  checked={requireExplanation}
+                  onChange={(e) => setRequireExplanation(e.target.checked)}
+                />
+                Require written explanation per question
+              </label>
+              {requireExplanation && (
+                <div className="pl-5 flex items-center gap-2">
+                  <span className="text-[11px] text-slate-500">Min words:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={minExplanationWords}
+                    onChange={(e) => setMinExplanationWords(Number(e.target.value))}
+                    className="w-20 px-2 py-1 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              )}
             </div>
             <button
               type="submit"
@@ -971,7 +996,9 @@ export const TeacherApp: React.FC = () => {
                   <th className="py-2.5 px-2">IP Address</th>
                   <th className="py-2.5 px-2">Connection</th>
                   <th className="py-2.5 px-2">Exam Status</th>
+                  <th className="py-2.5 px-2">Current Q</th>
                   <th className="py-2.5 px-2">Progress</th>
+                  <th className="py-2.5 px-2">Live Score</th>
                   <th className="py-2.5 px-2">Remaining</th>
                   <th className="py-2.5 px-2">Violations</th>
                   <th className="py-2.5 px-2">Actions</th>
@@ -979,7 +1006,10 @@ export const TeacherApp: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredCandidates.map((c) => (
-                  <tr key={c.session_id} className="hover:bg-slate-50">
+                  <tr
+                    key={c.session_id}
+                    className={c.exam_status === "paused_violation" ? "bg-rose-50/70" : "hover:bg-slate-50"}
+                  >
                     <td className="py-2.5 px-2 font-mono font-bold text-slate-800">{c.roll_number}</td>
                     <td className="py-2.5 px-2 font-medium text-slate-800">{c.student_name}</td>
                     <td className="py-2.5 px-2 font-mono text-slate-500">{c.client_ip}</td>
@@ -995,12 +1025,30 @@ export const TeacherApp: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-2.5 px-2">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-800">
-                        {c.exam_status}
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          c.exam_status === "paused_violation"
+                            ? "bg-rose-600 text-white"
+                            : "bg-indigo-50 text-indigo-800"
+                        }`}
+                      >
+                        {c.exam_status === "paused_violation" ? "PAUSED (VIOLATION)" : c.exam_status}
                       </span>
+                      {c.pause_reason && (
+                        <div className="text-[10px] text-rose-700 mt-0.5 max-w-[160px] truncate" title={c.pause_reason}>
+                          {c.pause_reason}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2 font-mono font-semibold text-indigo-700">
+                      Q{c.current_question_index + 1}/{c.total_questions}
                     </td>
                     <td className="py-2.5 px-2">
                       {c.answered_count}/{c.total_questions}
+                    </td>
+                    <td className="py-2.5 px-2 font-semibold">
+                      <span className="text-emerald-700">{c.live_correct_count}✓</span>{" "}
+                      <span className="text-rose-600">{c.live_incorrect_count}✗</span>
                     </td>
                     <td className="py-2.5 px-2 font-mono">{formatDuration(c.remaining_seconds)}</td>
                     <td className="py-2.5 px-2">
@@ -1017,7 +1065,37 @@ export const TeacherApp: React.FC = () => {
                         {c.violation_count}
                       </span>
                     </td>
-                    <td className="py-2.5 px-2">
+                    <td className="py-2.5 px-2 space-x-2 whitespace-nowrap">
+                      {c.exam_status === "paused_violation" && (
+                        <>
+                          <button
+                            onClick={async () => {
+                              await teacherApi.resumeSession(c.session_id);
+                              notify("ok", `Resumed exam for ${c.roll_number}`);
+                              refresh();
+                            }}
+                            className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                          >
+                            Resume
+                          </button>
+                          <button
+                            onClick={() =>
+                              setConfirmAction({
+                                title: "Reject & End Student Exam",
+                                message: `End exam for ${c.student_name} (${c.roll_number}) and grade current answers?`,
+                                onConfirm: async () => {
+                                  await teacherApi.rejectSession(c.session_id);
+                                  notify("ok", `Rejected and ended exam for ${c.roll_number}`);
+                                  await refresh();
+                                },
+                              })
+                            }
+                            className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold hover:bg-rose-700"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
                       <button
                         onClick={() => openCandidateDrawer(c)}
                         className="text-indigo-600 hover:underline font-semibold"
@@ -1029,7 +1107,7 @@ export const TeacherApp: React.FC = () => {
                 ))}
                 {filteredCandidates.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-slate-400">
+                    <td colSpan={11} className="py-8 text-center text-slate-400">
                       No matching candidates.
                     </td>
                   </tr>
@@ -1221,6 +1299,25 @@ export const TeacherApp: React.FC = () => {
               >
                 Restore Backup
               </button>
+              <button
+                onClick={() => {
+                  setConfirmAction({
+                    title: "Clear Entire Local Database",
+                    message: "Delete ALL question banks, exams, candidate sessions, results, and logs from the local SQLite database?",
+                    onConfirm: async () => {
+                      await teacherApi.clearDatabase();
+                      setBankQuestions([]);
+                      setResultsData(null);
+                      setLogsData(null);
+                      notify("ok", "Local SQLite database cleared.");
+                      await refresh();
+                    },
+                  });
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+              >
+                Clear Database
+              </button>
             </div>
           </div>
 
@@ -1373,8 +1470,53 @@ export const TeacherApp: React.FC = () => {
               <div>
                 <strong>Exam Status:</strong> {String(drawerCandidate.exam_status)}
               </div>
+              {Boolean(drawerCandidate.pause_reason) && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800">
+                  <strong>Pause Reason:</strong> {String(drawerCandidate.pause_reason)}
+                </div>
+              )}
+              <div>
+                <strong>Live Score:</strong>{" "}
+                <span className="text-emerald-700 font-semibold">{String(drawerCandidate.live_correct_count ?? 0)} Correct</span>{" "}
+                •{" "}
+                <span className="text-rose-600 font-semibold">{String(drawerCandidate.live_incorrect_count ?? 0)} Incorrect</span>
+              </div>
               <div>
                 <strong>Violations:</strong> {String(drawerCandidate.violation_count)}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-700 uppercase">Per-Question Live Tracking</h4>
+              <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                {(drawerCandidate.question_tracking as Array<Record<string, unknown>>)?.map((qt, i) => (
+                  <div
+                    key={i}
+                    className={`p-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                      qt.is_current ? "border-indigo-500 bg-indigo-50/70" : "border-slate-200 bg-slate-50"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="font-bold mr-1">Q{Number(qt.display_position) + 1}</span>
+                      {Boolean(qt.is_current) && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold mr-1">
+                          CURRENT
+                        </span>
+                      )}
+                      <span className="text-slate-700 truncate">{String(qt.question_text)}</span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        !qt.answered
+                          ? "bg-slate-200 text-slate-600"
+                          : qt.is_correct
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-rose-100 text-rose-800"
+                      }`}
+                    >
+                      {!qt.answered ? "Unanswered" : qt.is_correct ? "Correct" : "Wrong"}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
             <div className="space-y-2">

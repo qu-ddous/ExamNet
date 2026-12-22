@@ -58,6 +58,8 @@ export interface ExamSummary {
   status: "draft" | "ready" | "registration_open" | "running" | "finished" | "cancelled";
   violation_threshold: number;
   auto_submit_on_violation_threshold: boolean;
+  require_explanation: boolean;
+  min_explanation_words: number;
   shuffle_questions: boolean;
   shuffle_options: boolean;
   allow_reconnect: boolean;
@@ -78,9 +80,13 @@ export interface LiveCandidate {
   roll_number: string;
   client_ip: string;
   connection_status: "connected" | "disconnected";
-  exam_status: "waiting" | "active" | "submitted" | "auto_submitted";
+  exam_status: "waiting" | "active" | "paused_violation" | "submitted" | "auto_submitted" | "rejected";
   answered_count: number;
   total_questions: number;
+  current_question_index: number;
+  live_correct_count: number;
+  live_incorrect_count: number;
+  pause_reason: string | null;
   remaining_seconds: number;
   violation_count: number;
   last_seen_at: string;
@@ -178,6 +184,8 @@ export interface StudentQuizPayload {
   remaining_seconds: number;
   deadline_utc: string;
   violation_threshold: number;
+  require_explanation: boolean;
+  min_explanation_words: number;
   questions: StudentQuizQuestion[];
 }
 
@@ -191,9 +199,12 @@ export interface StudentRuntimeState {
   exam_id: string | null;
   exam_title: string;
   exam_status: string;
-  session_status: "unregistered" | "waiting" | "active" | "submitted" | "auto_submitted";
+  session_status: "unregistered" | "waiting" | "active" | "paused_violation" | "submitted" | "auto_submitted" | "rejected";
   quiz: StudentQuizPayload | null;
   local_answers: Record<string, string | null>;
+  local_explanations: Record<string, string>;
+  current_question_index: number;
+  pause_reason: string | null;
   answers_confirmed_by_server: boolean;
   submission_status: "none" | "submitting" | "accepted" | "rejected" | "pending_confirmation";
   submission_result: Record<string, unknown> | null;

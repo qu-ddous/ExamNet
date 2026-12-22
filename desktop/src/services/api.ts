@@ -107,6 +107,8 @@ class LoopbackClient {
     violation_threshold: number;
     auto_submit_on_violation_threshold: boolean;
     allow_reconnect: boolean;
+    require_explanation: boolean;
+    min_explanation_words: number;
   }) {
     return this.request<ExamSummary>("/exams", {
       method: "POST",
@@ -135,6 +137,22 @@ class LoopbackClient {
 
   getCandidateDetail(sessionId: string) {
     return this.request<Record<string, unknown>>(`/sessions/${sessionId}`);
+  }
+
+  resumeSession(sessionId: string) {
+    return this.request<{ session_id: string; status: string }>(`/sessions/${sessionId}/resume`, {
+      method: "POST",
+    });
+  }
+
+  rejectSession(sessionId: string) {
+    return this.request<Record<string, unknown>>(`/sessions/${sessionId}/reject`, {
+      method: "POST",
+    });
+  }
+
+  clearDatabase() {
+    return this.request<{ status: string }>("/database/clear", { method: "POST" });
   }
 
   getExamResults(examId: string) {
@@ -230,10 +248,15 @@ class StudentLoopbackClient {
     return this.request<StudentRuntimeState>("/state");
   }
 
-  selectAnswer(question_id: string, option_id: string | null) {
+  selectAnswer(
+    question_id: string,
+    option_id: string | null,
+    explanation_text?: string,
+    current_question_index?: number
+  ) {
     return this.request<StudentRuntimeState>("/answers/select", {
       method: "POST",
-      body: JSON.stringify({ question_id, option_id }),
+      body: JSON.stringify({ question_id, option_id, explanation_text, current_question_index }),
     });
   }
 
