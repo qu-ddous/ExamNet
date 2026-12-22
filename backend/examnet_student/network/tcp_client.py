@@ -387,10 +387,17 @@ class StudentTCPClient:
             with self._lock:
                 token = self._state.session_token
                 conn_state = self._state.connection_state
+                answered_count = sum(1 for v in self._state.local_answers.values() if v is not None)
             if not token or conn_state != "connected":
                 continue
             try:
-                self._send_raw(make_envelope(MessageType.HEARTBEAT, {}, session_token=token))
+                self._send_raw(
+                    make_envelope(
+                        MessageType.HEARTBEAT,
+                        {"answered_count": answered_count},
+                        session_token=token,
+                    )
+                )
             except OSError:
                 pass
 

@@ -37,6 +37,7 @@ export const StudentApp: React.FC = () => {
 
   // Exam UI state
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [flaggedIds, setFlaggedIds] = useState<Record<string, boolean>>({});
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
   const [localRemaining, setLocalRemaining] = useState(0);
@@ -306,6 +307,19 @@ export const StudentApp: React.FC = () => {
             Connection lost. Your current selections are held locally (not yet server-confirmed) while reconnecting...
           </div>
         )}
+        {(state.submission_status === "pending_confirmation" || state.submission_status === "rejected") && (
+          <div className="bg-rose-50 border-b border-rose-200 px-6 py-2 text-xs text-rose-900 font-medium flex items-center justify-between">
+            <span>
+              Submission not yet confirmed by Teacher server ({state.last_error || state.submission_status}).
+            </span>
+            <button
+              onClick={handleConfirmSubmit}
+              className="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold"
+            >
+              Retry Submit
+            </button>
+          </div>
+        )}
         {violationBanner && (
           <div className="bg-rose-50 border-b border-rose-200 px-6 py-2 text-xs text-rose-900 font-medium flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -382,6 +396,18 @@ export const StudentApp: React.FC = () => {
                 >
                   Clear Selection
                 </button>
+                <button
+                  onClick={() =>
+                    setFlaggedIds((prev) => ({ ...prev, [currentQ.question_id]: !prev[currentQ.question_id] }))
+                  }
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border ${
+                    flaggedIds[currentQ.question_id]
+                      ? "bg-amber-50 border-amber-300 text-amber-800"
+                      : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {flaggedIds[currentQ.question_id] ? "Flagged" : "Flag for Review"}
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
@@ -412,14 +438,17 @@ export const StudentApp: React.FC = () => {
               <div className="grid grid-cols-5 gap-2">
                 {questions.map((q, idx) => {
                   const answered = Boolean(state.local_answers[q.question_id]);
+                  const flagged = Boolean(flaggedIds[q.question_id]);
                   const current = idx === currentIdx;
                   return (
                     <button
                       key={q.question_id}
                       onClick={() => setCurrentIdx(idx)}
-                      className={`h-9 rounded-lg text-xs font-bold transition ${
+                      className={`h-9 rounded-lg text-xs font-bold transition relative ${
                         current
                           ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
+                          : flagged
+                          ? "bg-amber-100 text-amber-900 border border-amber-300"
                           : answered
                           ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
                           : "bg-slate-100 text-slate-700 hover:bg-slate-200"

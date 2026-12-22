@@ -247,6 +247,10 @@ class TeacherTCPServer:
                 self._on_reconnect(conn, env)
             elif env.type == MessageType.HEARTBEAT:
                 self._on_heartbeat(conn, env)
+            elif env.type == MessageType.TIME_SYNC:
+                self._on_time_sync(conn, env)
+            elif env.type == MessageType.SUBMISSION_STATUS:
+                self._on_submission_status(conn, env)
             elif env.type == MessageType.VIOLATION:
                 self._on_violation(conn, env)
             elif env.type == MessageType.SUBMIT:
@@ -360,8 +364,32 @@ class TeacherTCPServer:
 
     def _on_heartbeat(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
         session_id = self._require_authenticated_session(conn, env)
-        hb = self.exam_service.update_heartbeat(session_id)
+        answered_count = env.payload.get("answered_count")
+        hb = self.exam_service.update_heartbeat(
+            session_id,
+            answered_count=int(answered_count) if isinstance(answered_count, int) else None,
+        )
         conn.send(make_envelope(MessageType.HEARTBEAT_ACK, hb, correlation_id=env.message_id))
+
+    def _on_time_sync(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
+        session_id = self._require_authenticated_session(conn, env)
+        hb = self.exam_service.update_heartbeat(session_id)
+        conn.send(make_envelope(MessageType.TIME_SYNC, hb, correlation_id=env.message_id))
+
+    def _on_submission_status(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
+        session_id = self._require_authenticated_session(conn, env)
+        detail = self.exam_service.get_candidate_detail(session_id)
+        conn.send(
+            make_envelope(
+                MessageType.SUBMISSION_STATUS,
+                {
+                    "session_id": session_id,
+                    "exam_status": detail["exam_status"],
+                    "result": detail["result"],
+                },
+                correlation_id=env.message_id,
+            )
+        )
 
     def _on_violation(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
         session_id = self._require_authenticated_session(conn, env)

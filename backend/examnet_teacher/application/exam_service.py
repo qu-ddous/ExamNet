@@ -215,6 +215,45 @@ class ExamService:
             )
             return {"id": q.id, "active": q.active}
 
+    def edit_question(
+        self,
+        question_id: str,
+        *,
+        question_text: str,
+        options: dict[str, str],
+        correct_key: str,
+    ) -> dict[str, Any]:
+        clean_q = question_text.strip()
+        clean_key = correct_key.strip().upper()
+        if not clean_q:
+            raise ExamNetError(ErrorCode.INVALID_MESSAGE, "Question text cannot be empty")
+        if clean_key not in {"A", "B", "C", "D"}:
+            raise ExamNetError(ErrorCode.INVALID_MESSAGE, "Correct key must be A, B, C, or D")
+        for k in ("A", "B", "C", "D"):
+            if not options.get(k, "").strip():
+                raise ExamNetError(ErrorCode.INVALID_MESSAGE, f"Option {k} cannot be empty")
+
+        with self.db.write_session() as session:
+            q = session.scalars(
+                select(Question).where(Question.id == question_id).options(selectinload(Question.options))
+            ).first()
+            if not q:
+                raise ExamNetError(ErrorCode.INVALID_QUESTION_OR_OPTION, "Question not found")
+            q.question_text = clean_q
+            for opt in q.options:
+                if opt.display_key in options:
+                    opt.option_text = options[opt.display_key].strip()
+                    opt.is_correct = opt.display_key == clean_key
+            session.add(
+                AuditLog(
+                    actor_type="teacher",
+                    action="question.edited",
+                    entity_type="question",
+                    entity_id=question_id,
+                )
+            )
+            return {"id": q.id, "question_text": q.question_text, "correct_key": clean_key}
+
     def delete_question_bank(self, bank_id: str) -> None:
         with self.db.write_session() as session:
             bank = session.get(QuestionBank, bank_id)
@@ -729,7 +768,7 @@ class ExamService:
             )
         self.event_bus.publish("client.disconnected", {"session_id": session_id, "reason": reason_code})
 
-    def update_heartbeat(self, session_id: str) -> dict[str, Any]:
+    def update_heartbeat(self, session_id: str, answered_count: int | None = None) -> dict[str, Any]:
         with self.db.write_session() as session:
             es = session.scalars(
                 select(ExamSession)
@@ -740,6 +779,8 @@ class ExamService:
                 raise ExamNetError(ErrorCode.SESSION_UNAUTHORIZED, "Session not found")
             es.last_seen_at = _utcnow()
             es.connection_status = "connected"
+            if answered_count is not None and es.status == "active":
+                es.answered_count = max(0, answered_count)
             now = _utcnow()
             deadline = _ensure_utc(es.exam.deadline_utc)
             remaining = max(0, int((deadline - now).total_seconds())) if deadline and es.exam.status == "running" else 0

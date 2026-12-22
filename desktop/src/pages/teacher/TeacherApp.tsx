@@ -128,6 +128,19 @@ export const TeacherApp: React.FC = () => {
   const [resultsData, setResultsData] = useState<ExamResultsResponse | null>(null);
   const [logsData, setLogsData] = useState<{ audit_logs: Record<string, unknown>[]; connection_logs: Record<string, unknown>[] } | null>(null);
 
+  // Confirmation & Inline Question Editor modals
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [editingQuestion, setEditingQuestion] = useState<{
+    id: string;
+    question_text: string;
+    options: Record<string, string>;
+    correct_key: string;
+  } | null>(null);
+
   const notify = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4500);
@@ -614,11 +627,18 @@ export const TeacherApp: React.FC = () => {
                     </div>
                   </div>
                   <button
-                    onClick={async (e) => {
+                    onClick={(e) => {
                       e.stopPropagation();
-                      await teacherApi.deleteBank(b.id);
-                      if (selectedBankId === b.id) setBankQuestions([]);
-                      refresh();
+                      setConfirmAction({
+                        title: "Delete Question Bank",
+                        message: `Are you sure you want to delete "${b.name}"? This cannot be undone.`,
+                        onConfirm: async () => {
+                          await teacherApi.deleteBank(b.id);
+                          if (selectedBankId === b.id) setBankQuestions([]);
+                          notify("ok", `Deleted question bank "${b.name}".`);
+                          await refresh();
+                        },
+                      });
                     }}
                     className="p-1.5 text-slate-400 hover:text-rose-600"
                     title="Delete bank"
@@ -641,19 +661,40 @@ export const TeacherApp: React.FC = () => {
                       <div className="text-xs font-semibold text-slate-900">
                         {idx + 1}. {q.question_text}
                       </div>
-                      <button
-                        onClick={async () => {
-                          await teacherApi.toggleQuestion(q.id, !q.active);
-                          if (selectedBankId) {
-                            teacherApi.listBankQuestions(selectedBankId).then(setBankQuestions);
-                          }
-                        }}
-                        className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                          q.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {q.active ? "Active" : "Disabled"}
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => {
+                            const optsMap: Record<string, string> = { A: "", B: "", C: "", D: "" };
+                            let corr = "A";
+                            q.options.forEach((o) => {
+                              optsMap[o.display_key] = o.option_text;
+                              if (o.is_correct) corr = o.display_key;
+                            });
+                            setEditingQuestion({
+                              id: q.id,
+                              question_text: q.question_text,
+                              options: optsMap,
+                              correct_key: corr,
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-100 text-indigo-800 hover:bg-indigo-200"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await teacherApi.toggleQuestion(q.id, !q.active);
+                            if (selectedBankId) {
+                              teacherApi.listBankQuestions(selectedBankId).then(setBankQuestions);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            q.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {q.active ? "Active" : "Disabled"}
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {q.options.map((o) => (
@@ -839,10 +880,16 @@ export const TeacherApp: React.FC = () => {
                           +5 Min Time
                         </button>
                         <button
-                          onClick={async () => {
-                            await teacherApi.finishExam(ex.id);
-                            notify("ok", "Exam finished and remaining sessions graded.");
-                            refresh();
+                          onClick={() => {
+                            setConfirmAction({
+                              title: "Finish Exam Now",
+                              message: `End "${ex.title}" for all candidates and grade remaining active sessions?`,
+                              onConfirm: async () => {
+                                await teacherApi.finishExam(ex.id);
+                                notify("ok", "Exam finished and remaining sessions graded.");
+                                await refresh();
+                              },
+                            });
                           }}
                           className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
                         >
@@ -1135,16 +1182,34 @@ export const TeacherApp: React.FC = () => {
               <h2 className="font-bold text-sm text-slate-900">Database Backup &amp; Storage</h2>
               <p className="text-xs text-slate-500">Data directory: {server?.data_dir}</p>
             </div>
-            <button
-              onClick={async () => {
-                const res = await teacherApi.backupDb();
-                notify("ok", `SQLite backup created at ${res.backup_path}`);
-              }}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-2"
-            >
-              <Database className="h-4 w-4" />
-              Create SQLite Backup
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={async () => {
+                  const res = await teacherApi.backupDb();
+                  notify("ok", `SQLite backup created at ${res.backup_path}`);
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-2"
+              >
+                <Database className="h-4 w-4" />
+                Create SQLite Backup
+              </button>
+              <button
+                onClick={() => {
+                  setConfirmAction({
+                    title: "Restore Database Backup",
+                    message: "Restore SQLite database from the latest local backup? Current unsaved changes will be replaced.",
+                    onConfirm: async () => {
+                      const res = await teacherApi.restoreDb();
+                      notify("ok", `Database restored from ${res.restored_from}`);
+                      await refresh();
+                    },
+                  });
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold"
+              >
+                Restore Backup
+              </button>
+            </div>
           </div>
 
           {logsData && (
@@ -1161,6 +1226,119 @@ export const TeacherApp: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+            <h3 className="font-bold text-base text-slate-900">{confirmAction.title}</h3>
+            <p className="text-xs text-slate-600">{confirmAction.message}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmAction(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const fn = confirmAction.onConfirm;
+                  setConfirmAction(null);
+                  try {
+                    await fn();
+                  } catch (err: unknown) {
+                    notify("err", err instanceof Error ? err.message : "Action failed");
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold"
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Question Editor Modal */}
+      {editingQuestion && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await teacherApi.editQuestion(editingQuestion.id, {
+                  question_text: editingQuestion.question_text,
+                  options: editingQuestion.options,
+                  correct_key: editingQuestion.correct_key,
+                });
+                notify("ok", "Question updated.");
+                setEditingQuestion(null);
+                if (selectedBankId) {
+                  teacherApi.listBankQuestions(selectedBankId).then(setBankQuestions);
+                }
+              } catch (err: unknown) {
+                notify("err", err instanceof Error ? err.message : "Failed to update question");
+              }
+            }}
+            className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl"
+          >
+            <h3 className="font-bold text-base text-slate-900">Edit Question</h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Question Text</label>
+              <textarea
+                required
+                rows={2}
+                value={editingQuestion.question_text}
+                onChange={(e) => setEditingQuestion({ ...editingQuestion, question_text: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(["A", "B", "C", "D"] as const).map((k) => (
+                <div key={k}>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Option {k}</label>
+                  <input
+                    required
+                    value={editingQuestion.options[k] || ""}
+                    onChange={(e) =>
+                      setEditingQuestion({
+                        ...editingQuestion,
+                        options: { ...editingQuestion.options, [k]: e.target.value },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Correct Answer</label>
+              <select
+                value={editingQuestion.correct_key}
+                onChange={(e) => setEditingQuestion({ ...editingQuestion, correct_key: e.target.value })}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+              >
+                <option value="A">A</option>
+                <option value="B">B</option>
+                <option value="C">C</option>
+                <option value="D">D</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingQuestion(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
+                Save Changes
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

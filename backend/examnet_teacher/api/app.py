@@ -42,6 +42,12 @@ class ToggleQuestionRequest(BaseModel):
     active: bool
 
 
+class EditQuestionRequest(BaseModel):
+    question_text: str = Field(min_length=1, max_length=4000)
+    options: dict[str, str]
+    correct_key: str = Field(pattern="^[A-Da-d]$")
+
+
 class ExtendTimeRequest(BaseModel):
     add_seconds: int = Field(ge=30, le=7200)
 
@@ -240,6 +246,18 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
         except ExamNetError as exc:
             raise HTTPException(status_code=404, detail=exc.message) from exc
 
+    @app.put("/questions/{question_id}", dependencies=[Depends(verify_token)])
+    def edit_question(question_id: str, body: EditQuestionRequest) -> dict[str, Any]:
+        try:
+            return exam_service.edit_question(
+                question_id,
+                question_text=body.question_text,
+                options=body.options,
+                correct_key=body.correct_key,
+            )
+        except ExamNetError as exc:
+            raise HTTPException(status_code=400, detail={"code": exc.code, "message": exc.message}) from exc
+
     @app.delete("/question-banks/{bank_id}", dependencies=[Depends(verify_token)])
     def delete_bank(bank_id: str) -> dict[str, str]:
         try:
@@ -344,6 +362,19 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
         )
         saved = db.backup_to(target)
         return {"backup_path": str(saved)}
+
+    @app.post("/restore", dependencies=[Depends(verify_token)])
+    def restore_db(body: BackupRequest | None = None) -> dict[str, str]:
+        source = (
+            Path(body.target_path)
+            if body and body.target_path
+            else cfg.data_dir / "backups" / "examnet_backup.db"
+        )
+        try:
+            db.restore_from(source)
+            return {"restored_from": str(source)}
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket, token: str | None = Query(default=None)):

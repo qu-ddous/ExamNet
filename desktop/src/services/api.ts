@@ -85,6 +85,13 @@ class LoopbackClient {
     });
   }
 
+  editQuestion(questionId: string, payload: { question_text: string; options: Record<string, string>; correct_key: string }) {
+    return this.request(`/questions/${questionId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
   deleteBank(bankId: string) {
     return this.request(`/question-banks/${bankId}`, { method: "DELETE" });
   }
@@ -154,6 +161,10 @@ class LoopbackClient {
 
   backupDb() {
     return this.request<{ backup_path: string }>("/backup", { method: "POST" });
+  }
+
+  restoreDb() {
+    return this.request<{ restored_from: string }>("/restore", { method: "POST" });
   }
 
   connectWs(onEvent: (ev: { event_type: string; payload: Record<string, unknown> }) => void): WebSocket {
