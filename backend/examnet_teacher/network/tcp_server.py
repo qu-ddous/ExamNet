@@ -489,13 +489,19 @@ class TeacherTCPServer:
         msg = make_envelope(MessageType.FINISH_EXAM, {"exam_id": exam_id})
         return sum(1 for c in conns if c.send(msg))
 
-    def send_session_resumed(self, session_id: str) -> bool:
+    def send_session_resumed(self, session_id: str, resume_data: dict[str, Any] | None = None) -> bool:
         with self._clients_lock:
             cid = self._session_to_conn.get(session_id)
             conn = self._clients.get(cid) if cid else None
         if not conn:
             return False
-        return conn.send(make_envelope(MessageType.SESSION_RESUMED, {"session_id": session_id}))
+        payload = {"session_id": session_id}
+        if resume_data:
+            if resume_data.get("remaining_seconds") is not None:
+                payload["remaining_seconds"] = resume_data["remaining_seconds"]
+            if resume_data.get("deadline_utc"):
+                payload["deadline_utc"] = resume_data["deadline_utc"]
+        return conn.send(make_envelope(MessageType.SESSION_RESUMED, payload))
 
     def send_session_rejected(self, session_id: str, result_snapshot: dict[str, Any]) -> bool:
         with self._clients_lock:

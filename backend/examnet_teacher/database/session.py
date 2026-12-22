@@ -52,6 +52,7 @@ class DatabaseManager:
             ("exam_sessions", "live_correct_count", "INTEGER DEFAULT 0"),
             ("exam_sessions", "live_incorrect_count", "INTEGER DEFAULT 0"),
             ("exam_sessions", "pause_reason", "VARCHAR(256)"),
+            ("exam_sessions", "paused_remaining_seconds", "INTEGER"),
             ("student_answers", "explanation_text", "TEXT"),
         ]
         with self._write_lock:

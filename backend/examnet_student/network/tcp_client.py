@@ -381,6 +381,10 @@ class StudentTCPClient:
             elif env.type == MessageType.SESSION_RESUMED:
                 self._state.session_status = "active"
                 self._state.pause_reason = None
+                if p.get("deadline_utc"):
+                    self._state.deadline_utc = p.get("deadline_utc")
+                if p.get("remaining_seconds") is not None:
+                    self._state.remaining_seconds = int(p.get("remaining_seconds"))
 
             elif env.type == MessageType.SESSION_REJECTED:
                 self._state.session_status = "rejected"

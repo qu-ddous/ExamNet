@@ -827,9 +827,24 @@ class ExamService:
             q_by_id = {eq.question_id: eq.question for eq in exam_questions}
 
             if not existing_q_order:
-                q_ids = [eq.question_id for eq in exam_questions]
-                if exam.shuffle_questions:
-                    random.shuffle(q_ids)
+                # If question bank has more active questions than exam question_count, sample distinct subset per student
+                all_bank_qs = []
+                if exam.question_bank_id:
+                    all_bank_qs = session.scalars(
+                        select(Question)
+                        .where(Question.question_bank_id == exam.question_bank_id, Question.active.is_(True))
+                        .options(selectinload(Question.options))
+                    ).all()
+                target_count = len(exam_questions)
+                if len(all_bank_qs) > target_count and target_count > 0:
+                    chosen_qs = random.sample(all_bank_qs, target_count)
+                    q_ids = [q.id for q in chosen_qs]
+                    for q in chosen_qs:
+                        q_by_id[q.id] = q
+                else:
+                    q_ids = [eq.question_id for eq in exam_questions]
+                    if exam.shuffle_questions:
+                        random.shuffle(q_ids)
 
                 for q_pos, qid in enumerate(q_ids):
                     session.add(
@@ -1054,11 +1069,14 @@ class ExamService:
                 )
             )
 
-            # Pause student exam immediately on violation and wait for Teacher approval/rejection
+            # Pause student exam immediately on violation and freeze their remaining time
             paused = False
-            if es.status == "active" and es.exam.violation_threshold != 0:
+            if es.status == "active":
                 es.status = "paused_violation"
                 es.pause_reason = reason_label
+                deadline = _ensure_utc(es.exam.deadline_utc)
+                if deadline:
+                    es.paused_remaining_seconds = max(0, int((deadline - _utcnow()).total_seconds()))
                 paused = True
 
             roll = es.student.roll_number
@@ -1088,17 +1106,29 @@ class ExamService:
         }
 
     def resume_session(self, session_id: str) -> dict[str, Any]:
+        remaining_sec: int | None = None
+        new_deadline_iso: str | None = None
         with self.db.write_session() as session:
             es = session.scalars(
                 select(ExamSession)
                 .where(ExamSession.id == session_id)
-                .options(selectinload(ExamSession.student))
+                .options(selectinload(ExamSession.student), selectinload(ExamSession.exam))
             ).first()
             if not es:
                 raise ExamNetError(ErrorCode.SESSION_UNAUTHORIZED, "Session not found")
             if es.status == "paused_violation":
                 es.status = "active"
                 es.pause_reason = None
+                if es.paused_remaining_seconds is not None:
+                    remaining_sec = es.paused_remaining_seconds
+                    new_dl = _utcnow() + timedelta(seconds=remaining_sec)
+                    es.deadline_snapshot = new_dl
+                    new_deadline_iso = new_dl.isoformat().replace("+00:00", "Z")
+                    # Ensure server exam deadline also allows this resumed student to finish
+                    exam_dl = _ensure_utc(es.exam.deadline_utc)
+                    if exam_dl and new_dl > exam_dl:
+                        es.exam.deadline_utc = new_dl
+                es.paused_remaining_seconds = None
                 session.add(
                     AuditLog(
                         actor_type="teacher",
@@ -1110,7 +1140,12 @@ class ExamService:
             roll = es.student.roll_number
 
         self.event_bus.publish("session.resumed", {"session_id": session_id, "roll_number": roll})
-        return {"session_id": session_id, "status": "active"}
+        return {
+            "session_id": session_id,
+            "status": "active",
+            "remaining_seconds": remaining_sec,
+            "deadline_utc": new_deadline_iso,
+        }
 
     def reject_session(self, session_id: str) -> dict[str, Any]:
         with self.db.write_session() as session:

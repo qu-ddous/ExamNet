@@ -32,6 +32,11 @@ export const StudentApp: React.FC = () => {
   const [discovered, setDiscovered] = useState<DiscoveredHost[]>([]);
   const [scanning, setScanning] = useState(false);
   const [diagResult, setDiagResult] = useState<string | null>(null);
+  const [popupModal, setPopupModal] = useState<{
+    type: "success" | "error";
+    title: string;
+    message: string;
+  } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,10 +63,24 @@ export const StudentApp: React.FC = () => {
 
   useEffect(() => {
     fetchState();
-    const ws = studentApi.connectWs((newState) => {
-      setState(newState);
-    });
-    const poll = setInterval(fetchState, 3000);
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const openWs = () => {
+      if (closed) return;
+      ws = studentApi.connectWs((newState) => {
+        setState(newState);
+      });
+      ws.onclose = () => {
+        if (!closed) {
+          reconnectTimer = setTimeout(openWs, 500);
+        }
+      };
+    };
+    openWs();
+
+    const poll = setInterval(fetchState, 1000);
 
     const unsubViolation = window.examnet?.onViolationEvent(async (ev) => {
       setViolationBanner(`Proctoring notice: ${ev.type} (${ev.detail})`);
@@ -74,7 +93,9 @@ export const StudentApp: React.FC = () => {
     });
 
     return () => {
-      ws.close();
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
       clearInterval(poll);
       unsubViolation?.();
       unsubExit?.();
@@ -124,16 +145,29 @@ export const StudentApp: React.FC = () => {
   };
 
   const handleTestConnection = async () => {
-    setDiagResult("Testing TCP reachability...");
+    setDiagResult("Testing connection...");
     try {
       const res = await studentApi.testConnection(hostIp, tcpPort);
-      setDiagResult(
-        res.reachable
-          ? `TCP connection to ${hostIp}:${tcpPort} succeeded.`
-          : `Unreachable (${res.error || "Check IP, port, or Windows Firewall"}).`
-      );
+      if (res.reachable) {
+        setDiagResult(`Connected to ${hostIp}:${tcpPort}`);
+        setPopupModal({
+          type: "success",
+          title: "Connected Successfully!",
+          message: `Teacher server at ${hostIp}:${tcpPort} is online and ready for registration.`,
+        });
+      } else {
+        const errMsg = res.error || "Check Teacher IP, port, or Windows Firewall.";
+        setDiagResult(`Unreachable: ${errMsg}`);
+        setPopupModal({
+          type: "error",
+          title: "Connection Failed",
+          message: `Could not reach Teacher server at ${hostIp}:${tcpPort}. Make sure Teacher App is open on the same Wi-Fi/LAN.`,
+        });
+      }
     } catch (err: unknown) {
-      setDiagResult(err instanceof Error ? err.message : "Connection test failed");
+      const msg = err instanceof Error ? err.message : "Connection test failed";
+      setDiagResult(msg);
+      setPopupModal({ type: "error", title: "Connection Error", message: msg });
     }
   };
 
@@ -145,7 +179,21 @@ export const StudentApp: React.FC = () => {
       const st = await studentApi.register(hostIp, tcpPort, name, rollNumber);
       setState(st);
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : "Registration failed");
+      const raw = err instanceof Error ? err.message : "Registration failed";
+      let friendly = raw;
+      if (raw.includes("EXAM_NOT_OPEN")) {
+        friendly = "Exam has not been created or opened for registration by the Teacher yet. Please wait for your Teacher to open registration.";
+      } else if (raw.includes("DUPLICATE_ROLL_NUMBER")) {
+        friendly = "This Roll Number is already registered for the current exam.";
+      } else if (raw.includes("10061") || raw.toLowerCase().includes("refused")) {
+        friendly = "Teacher server is not reachable. Check IP/Port or ask Teacher to start the server.";
+      }
+      setFormError(friendly);
+      setPopupModal({
+        type: "error",
+        title: "Cannot Enter Waiting Room",
+        message: friendly,
+      });
     } finally {
       setBusy(false);
     }
@@ -403,7 +451,7 @@ export const StudentApp: React.FC = () => {
               <span>{state.connection_state === "connected" ? "Connected" : "Reconnecting..."}</span>
             </div>
 
-            {/* Violation Counter */}
+            {/* Violation Status */}
             <div
               className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
                 state.violation_count > 0 ? "bg-rose-500/20 text-rose-300" : "bg-white/10 text-slate-200"
@@ -411,8 +459,7 @@ export const StudentApp: React.FC = () => {
             >
               <ShieldAlert className="h-3.5 w-3.5" />
               <span>
-                Violations: {state.violation_count}
-                {state.violation_threshold > 0 ? `/${state.violation_threshold}` : " (No Limit)"}
+                {state.violation_count > 0 ? `Violations: ${state.violation_count}` : "Proctoring: Active"}
               </span>
             </div>
 
@@ -816,9 +863,9 @@ export const StudentApp: React.FC = () => {
             <button
               type="button"
               onClick={handleTestConnection}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold"
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition"
             >
-              Test TCP Connection
+              Test Connection
             </button>
 
             {diagResult && (
@@ -883,6 +930,43 @@ export const StudentApp: React.FC = () => {
           </form>
         </div>
       </div>
+
+      {/* Colorful Animated Status / Error Popup Modal */}
+      {popupModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4 transition-opacity duration-200">
+          <div
+            className={`bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl border-2 transform transition-all duration-200 scale-100 ${
+              popupModal.type === "success" ? "border-emerald-400" : "border-rose-400"
+            }`}
+          >
+            <div
+              className={`h-14 w-14 rounded-2xl flex items-center justify-center mx-auto shadow-lg ${
+                popupModal.type === "success"
+                  ? "bg-gradient-to-br from-emerald-500 to-teal-600 text-white"
+                  : "bg-gradient-to-br from-rose-500 to-orange-600 text-white"
+              }`}
+            >
+              {popupModal.type === "success" ? (
+                <CheckCircle2 className="h-8 w-8" />
+              ) : (
+                <AlertTriangle className="h-8 w-8" />
+              )}
+            </div>
+            <h3 className="font-bold text-lg text-slate-900">{popupModal.title}</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">{popupModal.message}</p>
+            <button
+              onClick={() => setPopupModal(null)}
+              className={`w-full py-2.5 rounded-xl text-white text-xs font-bold shadow-md transition ${
+                popupModal.type === "success"
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-rose-600 hover:bg-rose-700"
+              }`}
+            >
+              OK, Got It
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

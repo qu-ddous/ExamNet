@@ -78,7 +78,7 @@ const TEACHER_NAV: NavItem[] = [
   },
   {
     id: "settings",
-    label: "Logs & Backup",
+    label: "Settings & Backup",
     icon: Settings,
     badgeColor: "bg-slate-500/20 text-slate-300",
     activeBadgeColor: "bg-slate-700 text-white",
@@ -168,15 +168,32 @@ export const TeacherApp: React.FC = () => {
     refresh();
     const fastTimer = setInterval(() => {
       if (!snapshot) refresh();
-    }, 600);
-    const timer = setInterval(refresh, 3000);
-    const ws = teacherApi.connectWs(() => {
-      refresh();
-    });
+    }, 500);
+    const timer = setInterval(refresh, 2000);
+
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const openWs = () => {
+      if (closed) return;
+      ws = teacherApi.connectWs(() => {
+        refresh();
+      });
+      ws.onclose = () => {
+        if (!closed) {
+          reconnectTimer = setTimeout(openWs, 600);
+        }
+      };
+    };
+    openWs();
+
     return () => {
+      closed = true;
       clearInterval(fastTimer);
       clearInterval(timer);
-      ws.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
     };
   }, []);
 
@@ -512,38 +529,23 @@ export const TeacherApp: React.FC = () => {
               </div>
             </div>
 
-            {/* Recent Events & LAN Interfaces */}
+            {/* Quick Exam & System Summary (No raw host IPs exposed on Dashboard) */}
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
               <h2 className="font-semibold text-slate-900 flex items-center gap-2">
-                <Network className="h-4 w-4 text-blue-600" />
-                LAN Host Addresses
+                <Activity className="h-4 w-4 text-indigo-600" />
+                Live Activity Feed
               </h2>
-              <div className="space-y-2">
-                {snapshot.interfaces.map((iface) => (
-                  <div
-                    key={iface.ip}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70 text-xs"
-                  >
-                    <span className="text-slate-500 truncate">{iface.interface}</span>
-                    <span className="font-mono font-bold text-indigo-700">
-                      {iface.ip}:{server?.tcp_port ?? 9000}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <h3 className="font-semibold text-slate-900 text-sm pt-2">Recent Events</h3>
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {snapshot.recent_events.slice(0, 10).map((ev, i) => (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {snapshot.recent_events.slice(0, 12).map((ev, i) => (
                   <div key={i} className="text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <div className="font-semibold text-slate-800">{ev.event_type}</div>
+                    <div className="font-semibold text-slate-800">{ev.event_type.replace(".", " • ")}</div>
                     <div className="text-[11px] text-slate-500 truncate">
-                      {JSON.stringify(ev.payload)}
+                      {ev.payload?.roll_number ? `Candidate: ${String(ev.payload.roll_number)}` : "System event"}
                     </div>
                   </div>
                 ))}
                 {snapshot.recent_events.length === 0 && (
-                  <p className="text-xs text-slate-400">No events recorded yet.</p>
+                  <p className="text-xs text-slate-400">No activity recorded yet.</p>
                 )}
               </div>
             </div>
@@ -783,7 +785,7 @@ export const TeacherApp: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">Questions</label>
                 <input
@@ -803,17 +805,6 @@ export const TeacherApp: React.FC = () => {
                   max={480}
                   value={examDurationMin}
                   onChange={(e) => setExamDurationMin(Number(e.target.value))}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">Max Violations (0 = Off)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={20}
-                  value={violationThreshold}
-                  onChange={(e) => setViolationThreshold(Number(e.target.value))}
                   className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
                 />
               </div>
@@ -1220,9 +1211,48 @@ export const TeacherApp: React.FC = () => {
       {/* T01 & T06: LAN & NETWORK */}
       {tab === "network" && snapshot && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-4">
-            <h2 className="font-bold text-sm text-slate-900">TCP Server &amp; Discovery Settings</h2>
-            <div className="grid grid-cols-2 gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-bold text-base text-slate-900">Classroom Network Control</h2>
+                <p className="text-xs text-slate-500">Server starts automatically on launch for offline LAN exams.</p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-bold ${
+                  server?.tcp_running ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"
+                }`}
+              >
+                {server?.tcp_running ? "ONLINE" : "STOPPED"}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-600">Detected Teacher LAN Endpoints</div>
+              {snapshot.interfaces.map((iface) => (
+                <div
+                  key={iface.ip}
+                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs"
+                >
+                  <span className="text-slate-600">{iface.interface}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-indigo-800">
+                      {iface.ip}:{server?.tcp_port ?? tcpPort}
+                    </span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`${iface.ip}:${server?.tcp_port ?? tcpPort}`);
+                        notify("ok", `Copied ${iface.ip}:${server?.tcp_port ?? tcpPort}`);
+                      }}
+                      className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">TCP Listening Port</label>
                 <input
@@ -1241,41 +1271,48 @@ export const TeacherApp: React.FC = () => {
                     checked={udpEnabled}
                     onChange={(e) => setUdpEnabled(e.target.checked)}
                   />
-                  Enable UDP LAN Discovery (Port 9001)
+                  UDP Auto-Discovery (Port 9001)
                 </label>
               </div>
             </div>
             <button
               onClick={handleStartStopServer}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold text-white ${
-                server?.tcp_running ? "bg-rose-600" : "bg-indigo-600"
+              className={`px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-sm ${
+                server?.tcp_running ? "bg-rose-600 hover:bg-rose-700" : "bg-indigo-600 hover:bg-indigo-700"
               }`}
             >
               {server?.tcp_running ? "Stop Server" : "Start Server"}
             </button>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
-            <h2 className="font-bold text-sm text-slate-900">Offline LAN &amp; Firewall Guidance</h2>
-            <ul className="text-xs text-slate-600 space-y-2 list-disc pl-4">
-              <li>No internet connection is required at runtime.</li>
-              <li>Ensure Teacher and Student PCs are on the same local subnet (Ethernet switch or Wi-Fi without AP client isolation).</li>
-              <li>Allow inbound TCP on port <strong>{tcpPort}</strong> (and UDP <strong>9001</strong> for auto-discovery) in Windows Defender Firewall on the Teacher host.</li>
-              <li>If UDP broadcast is blocked by your router, students can enter the Teacher LAN IP and port manually.</li>
-            </ul>
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-4">
+            <h2 className="font-bold text-base text-slate-900">Offline LAN &amp; Wi-Fi Setup Guide</h2>
+            <div className="space-y-3 text-xs text-slate-600">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <strong className="text-slate-800">1. Zero Internet Required:</strong> Connect Teacher and Student laptops to the same local Wi-Fi router, mobile hotspot, or Ethernet switch.
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <strong className="text-slate-800">2. Windows Firewall Rule:</strong> Allow inbound <strong>TCP {tcpPort}</strong> and <strong>UDP 9001</strong> on the Teacher PC for Private networks.
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <strong className="text-slate-800">3. Manual Fallback:</strong> If router AP Isolation blocks UDP discovery, share the copied LAN IP &amp; port above with candidates.
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* T10: LOGS & BACKUP */}
+      {/* T10: SETTINGS & BACKUP (Internal DB audit logs hidden from UI) */}
       {tab === "settings" && (
-        <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-4">
             <div>
-              <h2 className="font-bold text-sm text-slate-900">Database Backup &amp; Storage</h2>
-              <p className="text-xs text-slate-500">Data directory: {server?.data_dir}</p>
+              <h2 className="font-bold text-base text-slate-900">Database Backup &amp; Reset</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Safely back up, restore, or clear local exam data. Internal audit tables remain private.
+              </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5 pt-2">
               <button
                 onClick={async () => {
                   const res = await teacherApi.backupDb();
@@ -1284,7 +1321,7 @@ export const TeacherApp: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-2"
               >
                 <Database className="h-4 w-4" />
-                Create SQLite Backup
+                Create Backup
               </button>
               <button
                 onClick={() => {
@@ -1306,13 +1343,12 @@ export const TeacherApp: React.FC = () => {
                 onClick={() => {
                   setConfirmAction({
                     title: "Clear Entire Local Database",
-                    message: "Delete ALL question banks, exams, candidate sessions, results, and logs from the local SQLite database?",
+                    message: "Delete ALL question banks, exams, candidate sessions, and results from the local database?",
                     onConfirm: async () => {
                       await teacherApi.clearDatabase();
                       setBankQuestions([]);
                       setResultsData(null);
-                      setLogsData(null);
-                      notify("ok", "Local SQLite database cleared.");
+                      notify("ok", "Local database cleared.");
                       await refresh();
                     },
                   });
@@ -1324,20 +1360,13 @@ export const TeacherApp: React.FC = () => {
             </div>
           </div>
 
-          {logsData && (
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 space-y-3">
-              <h3 className="font-bold text-sm text-slate-900">Recent Audit Logs</h3>
-              <div className="max-h-72 overflow-y-auto space-y-1.5 text-xs">
-                {logsData.audit_logs.map((l, i) => (
-                  <div key={i} className="p-2 rounded-lg bg-slate-50 border border-slate-100 flex justify-between gap-2">
-                    <span className="font-semibold text-slate-800">{String(l.action)}</span>
-                    <span className="text-slate-500 truncate">{String(l.details)}</span>
-                    <span className="font-mono text-[11px] text-slate-400 shrink-0">{String(l.occurred_at)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-3">
+            <h2 className="font-bold text-base text-slate-900">Kiosk &amp; Invigilation Controls</h2>
+            <p className="text-xs text-slate-600">
+              Student exam windows enter full-screen lockdown automatically when an exam starts. To unlock and exit a student kiosk window manually, press{" "}
+              <code className="px-1.5 py-0.5 rounded bg-slate-100 font-bold text-slate-800">Ctrl + Shift + Q</code> and enter the Teacher Exit PIN (<code className="px-1.5 py-0.5 rounded bg-slate-100 font-bold">2468</code>).
+            </p>
+          </div>
         </div>
       )}
 

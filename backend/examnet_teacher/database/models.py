@@ -166,6 +166,7 @@ class ExamSession(Base):
     live_correct_count: Mapped[int] = mapped_column(Integer, default=0)
     live_incorrect_count: Mapped[int] = mapped_column(Integer, default=0)
     pause_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    paused_remaining_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     exam: Mapped[Exam] = relationship(back_populates="sessions")
     student: Mapped[Student] = relationship()

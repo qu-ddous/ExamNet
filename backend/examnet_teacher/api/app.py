@@ -96,6 +96,13 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         logger.info("Teacher sidecar starting on 127.0.0.1:%s", cfg.local_api_port)
+        try:
+            tcp_server.start()
+            if cfg.udp_discovery_enabled:
+                udp_responder.start()
+            event_bus.publish("server.health_changed", {"tcp_running": True, "tcp_port": tcp_server.bound_port})
+        except OSError as exc:
+            logger.warning("Could not auto-start TCP/UDP on boot: %s", exc)
         yield
         logger.info("Teacher sidecar shutting down")
         udp_responder.stop()
@@ -333,7 +340,7 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
     def resume_session(session_id: str) -> dict[str, Any]:
         try:
             res = exam_service.resume_session(session_id)
-            tcp_server.send_session_resumed(session_id)
+            tcp_server.send_session_resumed(session_id, res)
             return res
         except ExamNetError as exc:
             raise HTTPException(status_code=404, detail=exc.message) from exc
