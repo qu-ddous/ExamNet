@@ -104,7 +104,7 @@ class QuizPayload(BaseModel):
     duration_seconds: int = Field(gt=0)
     remaining_seconds: int = Field(ge=0)
     deadline_utc: str
-    violation_threshold: int = Field(ge=1, default=3)
+    violation_threshold: int = Field(ge=0, default=3)
     questions: list[QuizQuestionDTO]
 
 

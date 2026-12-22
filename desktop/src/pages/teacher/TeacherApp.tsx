@@ -800,11 +800,11 @@ export const TeacherApp: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">Max Violations</label>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Max Violations (0 = Off)</label>
                 <input
                   type="number"
-                  min={1}
-                  max={10}
+                  min={0}
+                  max={20}
                   value={violationThreshold}
                   onChange={(e) => setViolationThreshold(Number(e.target.value))}
                   className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs"

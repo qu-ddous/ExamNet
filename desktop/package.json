@@ -9,8 +9,8 @@
     "build:renderer": "tsc -p tsconfig.json && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:renderer && npm run build:electron",
-    "pack:teacher": "npm run build && electron-builder --win --config.extraMetadata.examnetRole=teacher",
-    "pack:student": "npm run build && electron-builder --win --config.extraMetadata.examnetRole=student"
+    "pack:teacher": "npm run build && electron-builder --win --config.appId=edu.csc334.examnet.teacher --config.productName=\"ExamNet Teacher\" --config.nsis.artifactName=\"ExamNet-Teacher-Setup-${version}.${ext}\" --config.portable.artifactName=\"ExamNet-Teacher-Portable-${version}.${ext}\" --config.extraMetadata.examnetRole=teacher",
+    "pack:student": "npm run build && electron-builder --win --config.appId=edu.csc334.examnet.student --config.productName=\"ExamNet Student\" --config.nsis.artifactName=\"ExamNet-Student-Setup-${version}.${ext}\" --config.portable.artifactName=\"ExamNet-Student-Portable-${version}.${ext}\" --config.extraMetadata.examnetRole=student"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",

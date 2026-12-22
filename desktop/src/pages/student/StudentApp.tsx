@@ -276,7 +276,8 @@ export const StudentApp: React.FC = () => {
             >
               <ShieldAlert className="h-3.5 w-3.5" />
               <span>
-                Violations: {state.violation_count}/{state.violation_threshold}
+                Violations: {state.violation_count}
+                {state.violation_threshold > 0 ? `/${state.violation_threshold}` : " (No Limit)"}
               </span>
             </div>
 
@@ -325,7 +326,10 @@ export const StudentApp: React.FC = () => {
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-rose-600" />
               <span>
-                {violationBanner} — Reaching {state.violation_threshold} violations triggers automatic submission.
+                {violationBanner}
+                {state.violation_threshold > 0
+                  ? ` — Reaching ${state.violation_threshold} violations triggers automatic submission.`
+                  : " — Recorded for invigilator review."}
               </span>
             </div>
             <button onClick={() => setViolationBanner(null)} className="text-rose-700 font-bold">

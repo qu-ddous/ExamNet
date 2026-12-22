@@ -33,7 +33,7 @@ class CreateExamRequest(BaseModel):
     duration_seconds: int = Field(ge=30, le=28800)
     shuffle_questions: bool = True
     shuffle_options: bool = True
-    violation_threshold: int = Field(default=3, ge=1, le=20)
+    violation_threshold: int = Field(default=3, ge=0, le=20)
     auto_submit_on_violation_threshold: bool = True
     allow_reconnect: bool = True
 

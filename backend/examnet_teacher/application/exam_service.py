@@ -310,8 +310,8 @@ class ExamService:
                 description=description.strip(),
                 duration_seconds=duration_seconds,
                 status="ready",
-                violation_threshold=max(1, violation_threshold),
-                auto_submit_on_violation_threshold=auto_submit_on_violation_threshold,
+                violation_threshold=max(0, violation_threshold),
+                auto_submit_on_violation_threshold=(auto_submit_on_violation_threshold and violation_threshold > 0),
                 shuffle_questions=shuffle_questions,
                 shuffle_options=shuffle_options,
                 allow_reconnect=allow_reconnect,
@@ -952,7 +952,8 @@ class ExamService:
 
             auto_submitted = False
             if (
-                es.exam.auto_submit_on_violation_threshold
+                es.exam.violation_threshold > 0
+                and es.exam.auto_submit_on_violation_threshold
                 and new_count >= es.exam.violation_threshold
                 and es.status in ("active", "waiting")
             ):
