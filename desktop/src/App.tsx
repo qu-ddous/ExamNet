@@ -5,6 +5,40 @@ import { TeacherApp } from "./pages/teacher/TeacherApp";
 import { StudentApp } from "./pages/student/StudentApp";
 import type { AppRole } from "./types/examnet";
 
+export class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="min-h-screen bg-[#131B2E] text-white flex items-center justify-center p-6">
+          <div className="bg-white text-slate-900 rounded-2xl p-6 max-w-lg w-full space-y-3 shadow-2xl">
+            <h2 className="font-bold text-base text-rose-700">UI Runtime Error</h2>
+            <pre className="text-xs bg-slate-100 p-3 rounded-xl overflow-auto text-rose-800">
+              {this.state.error.message}
+            </pre>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
+            >
+              Reload
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
   const [role, setRole] = useState<AppRole | null>(null);
 
@@ -40,8 +74,8 @@ export const App: React.FC = () => {
     );
   }
 
-  if (role === "teacher") return <TeacherApp />;
-  if (role === "student") return <StudentApp />;
+  if (role === "teacher") return <ErrorBoundary><TeacherApp /></ErrorBoundary>;
+  if (role === "student") return <ErrorBoundary><StudentApp /></ErrorBoundary>;
 
   return (
     <div className="min-h-screen bg-[#131B2E] flex items-center justify-center p-6">

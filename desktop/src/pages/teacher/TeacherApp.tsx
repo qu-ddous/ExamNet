@@ -309,10 +309,22 @@ export const TeacherApp: React.FC = () => {
         </div>
       )}
 
-      {loading && !snapshot ? (
-        <div className="bg-white rounded-2xl p-10 text-center border border-slate-200">
-          <RefreshCw className="h-6 w-6 animate-spin text-indigo-600 mx-auto mb-2" />
-          <p className="text-sm text-slate-600">Connecting to local ExamNet Teacher sidecar...</p>
+      {!snapshot ? (
+        <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 space-y-3">
+          <RefreshCw className="h-6 w-6 animate-spin text-indigo-600 mx-auto" />
+          <p className="text-sm font-medium text-slate-700">
+            {loading
+              ? "Connecting to local ExamNet Teacher sidecar..."
+              : "Teacher sidecar is starting or unreachable on 127.0.0.1:18421."}
+          </p>
+          {!loading && (
+            <button
+              onClick={refresh}
+              className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
+            >
+              Retry Connection
+            </button>
+          )}
         </div>
       ) : null}
 

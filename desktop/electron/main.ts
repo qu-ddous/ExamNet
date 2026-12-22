@@ -153,10 +153,19 @@ function createWindow(): void {
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
+  const distIndex = path.join(app.getAppPath(), "dist", "index.html");
   if (!app.isPackaged) {
-    mainWindow.loadURL(devUrl);
+    mainWindow.webContents.on("did-fail-load", (_ev, errorCode) => {
+      // Fallback to built dist/index.html if Vite dev server is not running
+      if (errorCode === -102 || errorCode === -6) {
+        mainWindow?.loadFile(distIndex);
+      }
+    });
+    mainWindow.loadURL(devUrl).catch(() => {
+      mainWindow?.loadFile(distIndex);
+    });
   } else {
-    mainWindow.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
+    mainWindow.loadFile(distIndex);
   }
 }
 
