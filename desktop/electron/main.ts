@@ -1,6 +1,7 @@
 import { app, BrowserWindow, globalShortcut, ipcMain } from "electron";
 import { ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
+import net from "node:net";
 import path from "node:path";
 
 type Role = "teacher" | "student" | "selector";
@@ -10,8 +11,27 @@ let sidecarProc: ChildProcess | null = null;
 let kioskActive = false;
 
 const localApiToken = crypto.randomBytes(24).toString("hex");
-const teacherApiPort = 18421;
-const studentApiPort = 18422;
+let teacherApiPort = 18421;
+let studentApiPort = 18422;
+
+function findFreePort(preferred: number): Promise<number> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", () => {
+      const srv2 = net.createServer();
+      srv2.unref();
+      srv2.listen(0, "127.0.0.1", () => {
+        const addr = srv2.address();
+        const port = typeof addr === "object" && addr ? addr.port : preferred;
+        srv2.close(() => resolve(port));
+      });
+    });
+    srv.listen(preferred, "127.0.0.1", () => {
+      srv.close(() => resolve(preferred));
+    });
+  });
+}
 
 function resolveInitialRole(): Role {
   const arg = process.argv.find((a) => a.startsWith("--role="));
@@ -41,8 +61,13 @@ function stopSidecar(): void {
   }
 }
 
-function startSidecar(role: "teacher" | "student"): void {
+async function startSidecar(role: "teacher" | "student"): Promise<void> {
   stopSidecar();
+  if (role === "teacher") {
+    teacherApiPort = await findFreePort(18421);
+  } else {
+    studentApiPort = await findFreePort(18422);
+  }
   const isPackaged = app.isPackaged;
   const env = {
     ...process.env,
@@ -89,7 +114,11 @@ function setKioskMode(enabled: boolean): void {
   }
 }
 
-function createWindow(): void {
+async function createWindow(): Promise<void> {
+  if (currentRole === "teacher" || currentRole === "student") {
+    await startSidecar(currentRole);
+  }
+
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
@@ -104,10 +133,6 @@ function createWindow(): void {
       sandbox: true,
     },
   });
-
-  if (currentRole === "teacher" || currentRole === "student") {
-    startSidecar(currentRole);
-  }
 
   // Best-effort keyboard & focus lockdown while Student exam is active
   mainWindow.webContents.on("before-input-event", (event, input) => {
@@ -170,10 +195,14 @@ app.whenReady().then(() => {
     isPackaged: app.isPackaged,
   }));
 
-  ipcMain.handle("examnet:select-role", (_ev, role: "teacher" | "student") => {
+  ipcMain.handle("examnet:select-role", async (_ev, role: "teacher" | "student") => {
     currentRole = role;
-    startSidecar(role);
-    return { role };
+    await startSidecar(role);
+    return {
+      role,
+      teacherApiUrl: `http://127.0.0.1:${teacherApiPort}`,
+      studentApiUrl: `http://127.0.0.1:${studentApiPort}`,
+    };
   });
 
   ipcMain.handle("examnet:set-kiosk", (_ev, enabled: boolean) => {

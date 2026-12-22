@@ -159,19 +159,22 @@ export const TeacherApp: React.FC = () => {
         setResultsExamId(snap.exams[0].id);
       }
       setLoading(false);
-    } catch (err) {
-      setLoading(false);
-      // Sidecar may still be booting on first frame
+    } catch {
+      // Keep loading spinner while sidecar finishes unpacking on first launch
     }
   };
 
   useEffect(() => {
     refresh();
+    const fastTimer = setInterval(() => {
+      if (!snapshot) refresh();
+    }, 600);
     const timer = setInterval(refresh, 3000);
     const ws = teacherApi.connectWs(() => {
       refresh();
     });
     return () => {
+      clearInterval(fastTimer);
       clearInterval(timer);
       ws.close();
     };

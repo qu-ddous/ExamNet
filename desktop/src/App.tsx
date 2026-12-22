@@ -62,6 +62,9 @@ export const App: React.FC = () => {
   const chooseRole = async (chosen: "teacher" | "student") => {
     if (window.examnet) {
       await window.examnet.selectRole(chosen);
+      const boot = await window.examnet.getBootstrap();
+      teacherApi.configure(boot.teacherApiUrl, boot.token);
+      studentApi.configure(boot.studentApiUrl, boot.token);
     }
     setRole(chosen);
   };
