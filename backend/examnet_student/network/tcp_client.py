@@ -414,6 +414,21 @@ class StudentTCPClient:
                 self._state.remaining_seconds = int(p.get("remaining_seconds", self._state.remaining_seconds))
                 if p.get("deadline_utc"):
                     self._state.deadline_utc = p.get("deadline_utc")
+                # Fallback: if server says exam is running but QUIZ hasn't arrived yet, request SESSION_RESUME/QUIZ
+                if self._state.exam_status == "running" and self._state.quiz is None and self._state.session_token:
+                    try:
+                        self._send_raw(
+                            make_envelope(
+                                MessageType.RECONNECT,
+                                ReconnectPayload(
+                                    session_id=self._state.session_id or "",
+                                    roll_number=self._state.roll_number,
+                                ),
+                                session_token=self._state.session_token,
+                            )
+                        )
+                    except OSError:
+                        pass
 
             elif env.type == MessageType.EXTEND_TIME:
                 if p.get("deadline_utc"):
