@@ -1,5 +1,5 @@
 import { app, BrowserWindow, globalShortcut, ipcMain } from "electron";
-import { ChildProcess, spawn } from "node:child_process";
+import { ChildProcess, execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import net from "node:net";
 import path from "node:path";
@@ -77,8 +77,15 @@ async function startSidecar(role: "teacher" | "student"): Promise<void> {
   };
 
   if (isPackaged) {
-    const exeName = role === "teacher" ? "examnet-teacher-service.exe" : "examnet-student-agent.exe";
-    const exePath = path.join(process.resourcesPath, "sidecars", exeName);
+    const dirName = role === "teacher" ? "examnet-teacher-service" : "examnet-student-agent";
+    const exeName = `${dirName}.exe`;
+    // Clean up any orphaned sidecar from a previous session so port 9000 is always free
+    try {
+      execFileSync("taskkill", ["/F", "/IM", exeName], { stdio: "ignore", windowsHide: true });
+    } catch {
+      // ignore if not running
+    }
+    const exePath = path.join(process.resourcesPath, "sidecars", dirName, exeName);
     sidecarProc = spawn(exePath, [], { env, stdio: "ignore", windowsHide: true });
   } else {
     const repoRoot = path.resolve(app.getAppPath(), "..");
