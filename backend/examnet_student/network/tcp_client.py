@@ -411,6 +411,8 @@ class StudentTCPClient:
                 # Do not switch UI to 'active' before QUIZ payload arrives
                 if incoming_status != "active" or self._state.quiz is not None:
                     self._state.session_status = incoming_status
+                if incoming_status == "active":
+                    self._state.pause_reason = None
                 self._state.remaining_seconds = int(p.get("remaining_seconds", self._state.remaining_seconds))
                 if p.get("deadline_utc"):
                     self._state.deadline_utc = p.get("deadline_utc")
@@ -429,6 +431,31 @@ class StudentTCPClient:
                         )
                     except OSError:
                         pass
+                # Fallback: if server already graded/rejected this session, pull full result + review
+                if (
+                    incoming_status in ("submitted", "auto_submitted", "rejected")
+                    and self._state.submission_result is None
+                    and self._state.session_token
+                ):
+                    try:
+                        self._send_raw(
+                            make_envelope(
+                                MessageType.SUBMISSION_STATUS,
+                                {},
+                                session_token=self._state.session_token,
+                            )
+                        )
+                    except OSError:
+                        pass
+
+            elif env.type == MessageType.SUBMISSION_STATUS:
+                if p.get("result"):
+                    self._state.submission_status = "accepted"
+                    self._state.answers_confirmed_by_server = True
+                    self._state.session_status = p.get("exam_status", "submitted")
+                    self._state.submission_result = p["result"]
+                    self._state.pause_reason = None
+                    self._clear_recovery()
 
             elif env.type == MessageType.EXTEND_TIME:
                 if p.get("deadline_utc"):

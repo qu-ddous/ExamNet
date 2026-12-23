@@ -954,7 +954,20 @@ class ExamService:
                 .where(ExamQuestion.exam_id == es.exam_id)
                 .options(selectinload(ExamQuestion.question).selectinload(Question.options))
             ).all()
-            valid_q_map = {eq.question_id: eq for eq in exam_questions}
+            valid_q_map: dict[str, Question] = {eq.question_id: eq.question for eq in exam_questions}
+
+            # Include per-student sampled questions from SessionQuestionOrder
+            sq_orders = session.scalars(
+                select(SessionQuestionOrder).where(SessionQuestionOrder.session_id == session_id)
+            ).all()
+            if sq_orders:
+                sq_qids = [sq.question_id for sq in sq_orders]
+                sampled_qs = session.scalars(
+                    select(Question)
+                    .where(Question.id.in_(sq_qids))
+                    .options(selectinload(Question.options))
+                ).all()
+                valid_q_map = {q.id: q for q in sampled_qs}
 
             existing_answers = {
                 sa.question_id: sa
@@ -984,12 +997,12 @@ class ExamService:
             answered = 0
             live_correct = 0
             live_incorrect = 0
-            for qid, eq in valid_q_map.items():
+            for qid, q_obj in valid_q_map.items():
                 sa = existing_answers.get(qid)
                 if not sa or sa.selected_option_id is None:
                     continue
                 answered += 1
-                correct_opt = next((o for o in eq.question.options if o.is_correct), None)
+                correct_opt = next((o for o in q_obj.options if o.is_correct), None)
                 expl_ok = True
                 if es.exam.require_explanation:
                     words = len((sa.explanation_text or "").split())
@@ -1276,7 +1289,30 @@ class ExamService:
             .options(selectinload(ExamQuestion.question).selectinload(Question.options))
             .order_by(ExamQuestion.canonical_position.asc())
         ).all()
-        valid_q_map = {eq.question_id: eq for eq in exam_questions}
+
+        # Build valid_q_map from student's issued SessionQuestionOrder if present (supports per-student bank sampling)
+        sq_orders = session.scalars(
+            select(SessionQuestionOrder)
+            .where(SessionQuestionOrder.session_id == exam_session.id)
+            .order_by(SessionQuestionOrder.display_position.asc())
+        ).all()
+        if sq_orders:
+            sq_qids = [sq.question_id for sq in sq_orders]
+            sampled_qs = {
+                q.id: q
+                for q in session.scalars(
+                    select(Question)
+                    .where(Question.id.in_(sq_qids))
+                    .options(selectinload(Question.options))
+                ).all()
+            }
+            valid_q_map: dict[str, tuple[Question, float]] = {
+                sq.question_id: (sampled_qs[sq.question_id], 1.0)
+                for sq in sq_orders
+                if sq.question_id in sampled_qs
+            }
+        else:
+            valid_q_map = {eq.question_id: (eq.question, eq.marks) for eq in exam_questions}
 
         existing_saved = {
             sa.question_id: sa
@@ -1295,8 +1331,9 @@ class ExamService:
                     ErrorCode.INVALID_QUESTION_OR_OPTION,
                     f"Question '{item.question_id}' does not belong to this exam",
                 )
+            q_obj, _marks = valid_q_map[item.question_id]
             if item.selected_option_id is not None:
-                valid_opt_ids = {o.id for o in valid_q_map[item.question_id].question.options}
+                valid_opt_ids = {o.id for o in q_obj.options}
                 if item.selected_option_id not in valid_opt_ids:
                     raise ExamNetError(
                         ErrorCode.INVALID_QUESTION_OR_OPTION,
@@ -1323,11 +1360,11 @@ class ExamService:
         answered_count = 0
         review_items: list[dict[str, Any]] = []
 
-        for qid, eq in valid_q_map.items():
-            total_marks += eq.marks
+        for qid, (q_obj, marks) in valid_q_map.items():
+            total_marks += marks
             sel_opt_id, expl_text = answer_by_q.get(qid, (None, None))
-            opt_map = {o.id: o for o in eq.question.options}
-            correct_opt = next((o for o in eq.question.options if o.is_correct), None)
+            opt_map = {o.id: o for o in q_obj.options}
+            correct_opt = next((o for o in q_obj.options if o.is_correct), None)
             sel_opt = opt_map.get(sel_opt_id) if sel_opt_id else None
 
             words_count = len((expl_text or "").split())
@@ -1340,7 +1377,7 @@ class ExamService:
                 answered_count += 1
                 if correct_opt and correct_opt.id == sel_opt_id and explanation_valid:
                     correct_count += 1
-                    score += eq.marks
+                    score += marks
                     is_q_correct = True
                 else:
                     incorrect_count += 1
@@ -1348,7 +1385,7 @@ class ExamService:
             review_items.append(
                 {
                     "question_id": qid,
-                    "question_text": eq.question.question_text,
+                    "question_text": q_obj.question_text,
                     "selected_option_text": sel_opt.option_text if sel_opt else None,
                     "correct_option_text": correct_opt.option_text if correct_opt else "",
                     "is_correct": is_q_correct,
@@ -1497,14 +1534,19 @@ class ExamService:
                     select(StudentAnswer).where(StudentAnswer.session_id == session_id)
                 ).all()
             }
-            exam_qs = {
-                eq.question_id: eq.question
-                for eq in session.scalars(
-                    select(ExamQuestion)
-                    .where(ExamQuestion.exam_id == s.exam_id)
-                    .options(selectinload(ExamQuestion.question).selectinload(Question.options))
-                ).all()
-            }
+            sq_qids = [qo.question_id for qo in q_orders]
+            exam_qs = (
+                {
+                    q.id: q
+                    for q in session.scalars(
+                        select(Question)
+                        .where(Question.id.in_(sq_qids))
+                        .options(selectinload(Question.options))
+                    ).all()
+                }
+                if sq_qids
+                else {}
+            )
             question_tracking = []
             for qo in q_orders:
                 q_obj = exam_qs.get(qo.question_id)
@@ -1672,6 +1714,17 @@ class ExamService:
                     for c in conns
                 ],
             }
+
+    def get_submission_snapshot(self, session_id: str) -> dict[str, Any] | None:
+        with self.db.read_session() as session:
+            sub = session.scalars(
+                select(Submission)
+                .where(Submission.session_id == session_id)
+                .order_by(Submission.received_at.desc())
+            ).first()
+            if not sub:
+                return None
+            return json.loads(sub.result_snapshot)
 
     def clear_database(self) -> None:
         self.db.clear_all_data()

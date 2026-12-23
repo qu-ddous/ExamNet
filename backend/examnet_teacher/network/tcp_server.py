@@ -384,6 +384,7 @@ class TeacherTCPServer:
 
     def _on_submission_status(self, conn: ClientConnection, env: ProtocolEnvelope) -> None:
         session_id = self._require_authenticated_session(conn, env)
+        snap = self.exam_service.get_submission_snapshot(session_id)
         detail = self.exam_service.get_candidate_detail(session_id)
         conn.send(
             make_envelope(
@@ -391,7 +392,7 @@ class TeacherTCPServer:
                 {
                     "session_id": session_id,
                     "exam_status": detail["exam_status"],
-                    "result": detail["result"],
+                    "result": snap or detail["result"],
                 },
                 correlation_id=env.message_id,
             )
