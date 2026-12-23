@@ -464,6 +464,20 @@ class StudentTCPClient:
 
             elif env.type == MessageType.FINISH_EXAM:
                 self._state.exam_status = "finished"
+                if self._state.session_status not in ("submitted", "auto_submitted", "rejected"):
+                    self._state.session_status = "auto_submitted"
+                    self._state.submission_status = "accepted"
+                if self._state.submission_result is None and self._state.session_token:
+                    try:
+                        self._send_raw(
+                            make_envelope(
+                                MessageType.SUBMISSION_STATUS,
+                                {},
+                                session_token=self._state.session_token,
+                            )
+                        )
+                    except OSError:
+                        pass
                 if self._state.session_status not in ("submitted", "auto_submitted"):
                     self._state.session_status = "auto_submitted"
                     self._state.submission_status = "accepted"

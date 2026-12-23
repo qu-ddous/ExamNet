@@ -103,7 +103,21 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
             event_bus.publish("server.health_changed", {"tcp_running": True, "tcp_port": tcp_server.bound_port})
         except OSError as exc:
             logger.warning("Could not auto-start TCP/UDP on boot: %s", exc)
+
+        async def _deadline_watcher():
+            while True:
+                await asyncio.sleep(1.0)
+                try:
+                    active = exam_service.get_active_or_open_exam()
+                    if active and active["status"] == "running" and active["remaining_seconds"] <= 0:
+                        exam_service.finish_exam(active["id"])
+                        tcp_server.broadcast_finish_exam(active["id"])
+                except Exception:
+                    pass
+
+        watcher_task = asyncio.create_task(_deadline_watcher())
         yield
+        watcher_task.cancel()
         logger.info("Teacher sidecar shutting down")
         udp_responder.stop()
         tcp_server.stop()

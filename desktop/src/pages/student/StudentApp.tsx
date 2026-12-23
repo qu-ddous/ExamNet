@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -120,24 +120,28 @@ export const StudentApp: React.FC = () => {
     window.examnet?.setKioskMode(Boolean(active));
   }, [state?.session_status]);
 
-  // Sync countdown from server-authoritative remaining_seconds (immune to PC clock differences)
+  const syncRef = useRef<{ remaining: number; atMs: number }>({ remaining: 0, atMs: Date.now() });
+
+  useEffect(() => {
+    if (state?.session_status === "active" && typeof state.remaining_seconds === "number") {
+      syncRef.current = { remaining: state.remaining_seconds, atMs: Date.now() };
+      setLocalRemaining(state.remaining_seconds);
+    }
+  }, [state?.remaining_seconds, state?.session_status]);
+
+  // Smooth 1-second countdown using ref (immune to PC clock differences & re-render resets)
   useEffect(() => {
     if (state?.session_status !== "active") return;
-    const syncedRemaining = state.remaining_seconds ?? 0;
-    const syncedAtMs = Date.now();
-
-    const updateTick = () => {
-      const elapsedSec = Math.floor((Date.now() - syncedAtMs) / 1000);
-      const sec = Math.max(0, syncedRemaining - elapsedSec);
+    const t = setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - syncRef.current.atMs) / 1000);
+      const sec = Math.max(0, syncRef.current.remaining - elapsedSec);
       setLocalRemaining(sec);
-      if (sec === 0 && syncedRemaining > 0 && state.submission_status === "none") {
+      if (sec === 0 && syncRef.current.remaining > 0 && state.submission_status === "none") {
         studentApi.submit(true, "timer_expired").then(setState).catch(() => {});
       }
-    };
-    updateTick();
-    const t = setInterval(updateTick, 1000);
+    }, 500);
     return () => clearInterval(t);
-  }, [state?.remaining_seconds, state?.session_status, state?.submission_status]);
+  }, [state?.session_status, state?.submission_status]);
 
   const handleDiscover = async () => {
     setScanning(true);
