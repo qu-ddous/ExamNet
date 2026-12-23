@@ -340,9 +340,10 @@ class StudentTCPClient:
                 raw = recv_frame(sock)
             except socket.timeout:
                 continue
-            except (ConnectionError, OSError, ProtocolFramingError):
+            except (ConnectionError, OSError, ProtocolFramingError) as exc:
                 if self._stop_event.is_set():
                     break
+                self.logger.warning("TCP connection interrupted (%s); attempting reconnect", exc)
                 self._handle_disconnect_and_reconnect()
                 continue
 

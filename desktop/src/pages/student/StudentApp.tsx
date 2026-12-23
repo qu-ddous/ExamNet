@@ -108,21 +108,24 @@ export const StudentApp: React.FC = () => {
     window.examnet?.setKioskMode(Boolean(active));
   }, [state?.session_status]);
 
-  // Sync countdown from server deadline_utc
+  // Sync countdown from server-authoritative remaining_seconds (immune to PC clock differences)
   useEffect(() => {
-    if (!state?.deadline_utc || state.session_status !== "active") return;
+    if (state?.session_status !== "active") return;
+    const syncedRemaining = state.remaining_seconds ?? 0;
+    const syncedAtMs = Date.now();
+
     const updateTick = () => {
-      const ms = new Date(state.deadline_utc!).getTime() - Date.now();
-      const sec = Math.max(0, Math.floor(ms / 1000));
+      const elapsedSec = Math.floor((Date.now() - syncedAtMs) / 1000);
+      const sec = Math.max(0, syncedRemaining - elapsedSec);
       setLocalRemaining(sec);
-      if (sec === 0 && state.submission_status === "none") {
+      if (sec === 0 && syncedRemaining > 0 && state.submission_status === "none") {
         studentApi.submit(true, "timer_expired").then(setState).catch(() => {});
       }
     };
     updateTick();
     const t = setInterval(updateTick, 1000);
     return () => clearInterval(t);
-  }, [state?.deadline_utc, state?.session_status, state?.submission_status]);
+  }, [state?.remaining_seconds, state?.session_status, state?.submission_status]);
 
   const handleDiscover = async () => {
     setScanning(true);
