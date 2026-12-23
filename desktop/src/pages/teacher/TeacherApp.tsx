@@ -1366,6 +1366,17 @@ export const TeacherApp: React.FC = () => {
               Student exam windows enter full-screen lockdown automatically when an exam starts. To unlock and exit a student kiosk window manually, press{" "}
               <code className="px-1.5 py-0.5 rounded bg-slate-100 font-bold text-slate-800">Ctrl + Shift + Q</code> and enter the Teacher Exit PIN (<code className="px-1.5 py-0.5 rounded bg-slate-100 font-bold">2468</code>).
             </p>
+            <div className="pt-2">
+              <div className="text-xs font-bold text-slate-700 mb-1.5">Server Live Console</div>
+              <div className="bg-slate-950 text-emerald-300 font-mono text-[11px] rounded-xl p-3 max-h-44 overflow-y-auto space-y-1">
+                <div>TCP Server: {server?.tcp_running ? `LISTENING :${server.tcp_port}` : "STOPPED"} | Sockets: {server?.connected_sockets ?? 0}</div>
+                {snapshot?.recent_events.slice(0, 12).map((ev, idx) => (
+                  <div key={idx} className="truncate">
+                    [{ev.occurred_at}] {ev.event_type} {JSON.stringify(ev.payload)}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       )}

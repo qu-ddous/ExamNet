@@ -47,10 +47,17 @@ export const StudentApp: React.FC = () => {
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
   const [localRemaining, setLocalRemaining] = useState(0);
 
-  // Teacher Exit Modal
+  // Teacher Exit Modal & Live Console
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [exitPin, setExitPin] = useState("");
   const [exitError, setExitError] = useState<string | null>(null);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
+
+  const pushLog = (msg: string) => {
+    const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    setConsoleLogs((prev) => [line, ...prev].slice(0, 60));
+  };
 
   const fetchState = async () => {
     try {
@@ -71,6 +78,7 @@ export const StudentApp: React.FC = () => {
       if (closed) return;
       ws = studentApi.connectWs((newState) => {
         setState(newState);
+        pushLog(`WS state: conn=${newState.connection_state} session=${newState.session_status}`);
       });
       ws.onclose = () => {
         if (!closed) {
@@ -83,9 +91,13 @@ export const StudentApp: React.FC = () => {
     const poll = setInterval(fetchState, 1000);
 
     const unsubViolation = window.examnet?.onViolationEvent(async (ev) => {
+      pushLog(`VIOLATION detected: ${ev.type} (${ev.detail})`);
       setViolationBanner(`Proctoring notice: ${ev.type} (${ev.detail})`);
       const updated = await studentApi.reportViolation(ev.type, { detail: ev.detail }).catch(() => null);
-      if (updated) setState(updated);
+      if (updated) {
+        setState(updated);
+        pushLog(`VIOLATION reported -> session=${updated.session_status}`);
+      }
     });
 
     const unsubExit = window.examnet?.onTeacherExitRequested(() => {
@@ -408,6 +420,17 @@ export const StudentApp: React.FC = () => {
             onSubmit={handleTeacherExitSubmit}
           />
         )}
+        {consoleOpen && (
+          <div className="fixed bottom-3 right-3 z-50 w-96 max-h-60 bg-slate-950 text-emerald-300 font-mono text-[11px] rounded-xl shadow-2xl border border-slate-700 p-3 overflow-y-auto">
+            <div className="flex justify-between items-center text-white font-bold mb-2">
+              <span>Student Live Console</span>
+              <button onClick={() => setConsoleOpen(false)}>✕</button>
+            </div>
+            {consoleLogs.map((l, i) => (
+              <div key={i} className="truncate">{l}</div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -482,6 +505,12 @@ export const StudentApp: React.FC = () => {
               title="Documented Teacher Exit (Ctrl+Shift+Q)"
             >
               Teacher Exit
+            </button>
+            <button
+              onClick={() => setConsoleOpen((v) => !v)}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] text-slate-300"
+            >
+              Console
             </button>
           </div>
         </header>
@@ -747,12 +776,23 @@ export const StudentApp: React.FC = () => {
             onSubmit={handleTeacherExitSubmit}
           />
         )}
+        {consoleOpen && (
+          <div className="fixed bottom-3 right-3 z-50 w-96 max-h-60 bg-slate-950 text-emerald-300 font-mono text-[11px] rounded-xl shadow-2xl border border-slate-700 p-3 overflow-y-auto">
+            <div className="flex justify-between items-center text-white font-bold mb-2">
+              <span>Student Live Console</span>
+              <button onClick={() => setConsoleOpen(false)}>✕</button>
+            </div>
+            {consoleLogs.map((l, i) => (
+              <div key={i} className="truncate">{l}</div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
 
-  // S03: Waiting Room
-  if (state && state.session_status === "waiting") {
+  // S03: Waiting Room (also handles active-before-quiz transition so user never drops back to connect screen)
+  if (state && (state.session_status === "waiting" || (state.session_status === "active" && !state.quiz))) {
     return (
       <div className="min-h-screen bg-[#F4F6FB] flex flex-col">
         <header className="h-14 bg-[#131B2E] text-white px-6 flex items-center justify-between">
@@ -760,10 +800,18 @@ export const StudentApp: React.FC = () => {
             <ShieldCheck className="h-5 w-5 text-indigo-400" />
             <span>ExamNet Waiting Room</span>
           </div>
-          <span className="text-xs text-emerald-300 font-semibold flex items-center gap-1.5">
-            <Radio className="h-3.5 w-3.5 animate-pulse" />
-            Connected to {state.host_ip}:{state.tcp_port}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-emerald-300 font-semibold flex items-center gap-1.5">
+              <Radio className="h-3.5 w-3.5 animate-pulse" />
+              Connected to {state.host_ip}:{state.tcp_port}
+            </span>
+            <button
+              onClick={() => setConsoleOpen((v) => !v)}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px]"
+            >
+              Console
+            </button>
+          </div>
         </header>
 
         <div className="flex-1 flex items-center justify-center p-6">
@@ -771,7 +819,9 @@ export const StudentApp: React.FC = () => {
             <div className="h-12 w-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center mx-auto">
               <RefreshCw className="h-6 w-6 animate-spin" />
             </div>
-            <h1 className="text-lg font-bold text-slate-900">Waiting for Teacher to Start</h1>
+            <h1 className="text-lg font-bold text-slate-900">
+              {state.session_status === "active" ? "Starting Exam — Loading Questions..." : "Waiting for Teacher to Start"}
+            </h1>
             <p className="text-xs text-slate-600">
               You are registered for <strong>{state.exam_title}</strong>. The exam will begin automatically as soon as the invigilator starts the session.
             </p>
@@ -781,6 +831,17 @@ export const StudentApp: React.FC = () => {
             </div>
           </div>
         </div>
+        {consoleOpen && (
+          <div className="fixed bottom-3 right-3 z-50 w-96 max-h-60 bg-slate-950 text-emerald-300 font-mono text-[11px] rounded-xl shadow-2xl border border-slate-700 p-3 overflow-y-auto">
+            <div className="flex justify-between items-center text-white font-bold mb-2">
+              <span>Student Live Console</span>
+              <button onClick={() => setConsoleOpen(false)}>✕</button>
+            </div>
+            {consoleLogs.map((l, i) => (
+              <div key={i} className="truncate">{l}</div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -795,7 +856,15 @@ export const StudentApp: React.FC = () => {
           </div>
           <span>ExamNet Student Client</span>
         </div>
-        <span className="text-xs text-slate-300">Offline LAN Examination Mode</span>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-slate-300">Offline LAN Examination Mode</span>
+          <button
+            onClick={() => setConsoleOpen((v) => !v)}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px]"
+          >
+            Console
+          </button>
+        </div>
       </header>
 
       <div className="flex-1 flex items-center justify-center p-6">

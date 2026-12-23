@@ -407,7 +407,10 @@ class StudentTCPClient:
 
             elif env.type == MessageType.HEARTBEAT_ACK:
                 self._state.exam_status = p.get("exam_status", self._state.exam_status)
-                self._state.session_status = p.get("session_status", self._state.session_status)
+                incoming_status = p.get("session_status", self._state.session_status)
+                # Do not switch UI to 'active' before QUIZ payload arrives
+                if incoming_status != "active" or self._state.quiz is not None:
+                    self._state.session_status = incoming_status
                 self._state.remaining_seconds = int(p.get("remaining_seconds", self._state.remaining_seconds))
                 if p.get("deadline_utc"):
                     self._state.deadline_utc = p.get("deadline_utc")

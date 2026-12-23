@@ -123,7 +123,7 @@ class ViolationPayload(BaseModel):
 
 
 class AnswerItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     question_id: str = Field(min_length=1, max_length=128)
     selected_option_id: str | None = Field(default=None, max_length=128)
