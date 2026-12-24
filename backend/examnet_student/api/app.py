@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from examnet_shared.config import StudentConfig
 from examnet_shared.discovery import discover_teacher_hosts
+from examnet_shared.firewall import add_firewall_rules
 from examnet_shared.logging_config import setup_logging
 from examnet_student.network.tcp_client import StudentTCPClient
 from examnet_teacher.events import EventBus
@@ -116,6 +117,10 @@ def create_student_app(config: StudentConfig | None = None) -> FastAPI:
     @app.post("/test-connection", dependencies=[Depends(verify_token)])
     def test_connection(body: ConnectTestRequest) -> dict[str, Any]:
         return client.test_connection(body.host_ip, body.tcp_port)
+
+    @app.post("/firewall-allow", dependencies=[Depends(verify_token)])
+    def allow_firewall() -> dict[str, Any]:
+        return add_firewall_rules("student", tcp_port=9000, udp_port=cfg.udp_discovery_port)
 
     @app.post("/register", dependencies=[Depends(verify_token)])
     def register(body: RegisterRequest) -> dict[str, Any]:

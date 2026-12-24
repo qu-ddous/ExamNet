@@ -54,6 +54,10 @@ class LoopbackClient {
     return this.request("/server/stop", { method: "POST" });
   }
 
+  allowFirewall() {
+    return this.request<{ ok: boolean; message: string }>("/network/firewall-allow", { method: "POST" });
+  }
+
   previewExcel(file: File) {
     const form = new FormData();
     form.append("file", file);
@@ -235,6 +239,10 @@ class StudentLoopbackClient {
       method: "POST",
       body: JSON.stringify({ host_ip, tcp_port }),
     });
+  }
+
+  allowFirewall() {
+    return this.request<{ ok: boolean; message: string }>("/firewall-allow", { method: "POST" });
   }
 
   register(host_ip: string, tcp_port: number, name: string, roll_number: string) {

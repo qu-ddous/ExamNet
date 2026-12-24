@@ -1275,14 +1275,25 @@ export const TeacherApp: React.FC = () => {
                 </label>
               </div>
             </div>
-            <button
-              onClick={handleStartStopServer}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-sm ${
-                server?.tcp_running ? "bg-rose-600 hover:bg-rose-700" : "bg-indigo-600 hover:bg-indigo-700"
-              }`}
-            >
-              {server?.tcp_running ? "Stop Server" : "Start Server"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleStartStopServer}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-sm ${
+                  server?.tcp_running ? "bg-rose-600 hover:bg-rose-700" : "bg-indigo-600 hover:bg-indigo-700"
+                }`}
+              >
+                {server?.tcp_running ? "Stop Server" : "Start Server"}
+              </button>
+              <button
+                onClick={async () => {
+                  const res = await teacherApi.allowFirewall();
+                  notify(res.ok ? "ok" : "err", res.message);
+                }}
+                className="px-4 py-2 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold"
+              >
+                Allow Windows Firewall
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-4">

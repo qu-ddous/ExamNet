@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from examnet_shared.config import TeacherConfig
 from examnet_shared.discovery import UdpDiscoveryResponder, get_local_lan_ips
 from examnet_shared.errors import ExamNetError
+from examnet_shared.firewall import add_firewall_rules
 from examnet_shared.logging_config import setup_logging
 from examnet_teacher.application.exam_service import ExamService
 from examnet_teacher.database.session import DatabaseManager
@@ -167,6 +168,10 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
             "udp_discovery_enabled": cfg.udp_discovery_enabled,
             "tcp_running": tcp_server.is_running,
         }
+
+    @app.post("/network/firewall-allow", dependencies=[Depends(verify_token)])
+    def allow_firewall() -> dict[str, Any]:
+        return add_firewall_rules("teacher", tcp_port=cfg.tcp_port, udp_port=cfg.udp_discovery_port)
 
     @app.post("/server/start", dependencies=[Depends(verify_token)])
     def start_server(body: ServerConfigRequest | None = None) -> dict[str, Any]:
