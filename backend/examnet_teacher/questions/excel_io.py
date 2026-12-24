@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 REQUIRED_HEADERS = ["Question", "OptionA", "OptionB", "OptionC", "OptionD", "Answer"]
 VALID_ANSWERS = {"A", "B", "C", "D"}
 
@@ -42,6 +40,8 @@ class ExcelValidationReport:
 
 
 def _clean_cell(val: Any) -> str:
+    import pandas as pd
+
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
     return str(val).strip()
@@ -49,6 +49,8 @@ def _clean_cell(val: Any) -> str:
 
 def validate_excel_question_bank(file_path: Path) -> ExcelValidationReport:
     """Parse and strictly validate an Excel (.xlsx/.xls) MCQ question bank."""
+    import pandas as pd
+
     df = pd.read_excel(file_path, dtype=object)
     df.columns = [str(c).strip() for c in df.columns]
     detected = list(df.columns)
@@ -151,6 +153,8 @@ def validate_excel_question_bank(file_path: Path) -> ExcelValidationReport:
 
 def export_results_to_file(rows: list[dict[str, Any]], output_path: Path, fmt: str = "xlsx") -> Path:
     """Export graded exam results to CSV or XLSX."""
+    import pandas as pd
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     columns = [
         "roll_number",

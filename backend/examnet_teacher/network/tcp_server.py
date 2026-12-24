@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import logging
 import socket
 import threading
@@ -465,18 +466,23 @@ class TeacherTCPServer:
         with self._clients_lock:
             items = [(sid, self._clients.get(cid)) for sid, cid in self._session_to_conn.items()]
 
-        sent = 0
-        for sid, conn in items:
-            if not conn:
-                continue
-            try:
-                quiz = self.exam_service.get_or_create_student_quiz(sid)
-                if quiz.exam_id == exam_id:
-                    if conn.send(make_envelope(MessageType.QUIZ, quiz)):
-                        sent += 1
-            except ExamNetError:
-                continue
-        return sent
+        valid_items = [(sid, conn) for sid, conn in items if conn is not None]
+        if not valid_items:
+            return 0
+
+        quizzes = self.exam_service.prepare_quizzes_for_sessions(
+            exam_id, [sid for sid, _ in valid_items]
+        )
+
+        def _send_one(pair: tuple[str, ClientConnection]) -> int:
+            sid, conn = pair
+            quiz = quizzes.get(sid)
+            if not quiz:
+                return 0
+            return 1 if conn.send(make_envelope(MessageType.QUIZ, quiz)) else 0
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(valid_items))) as pool:
+            return sum(pool.map(_send_one, valid_items))
 
     def broadcast_time_extension(self, exam_id: str, deadline_utc: str, add_seconds: int) -> int:
         with self._clients_lock:

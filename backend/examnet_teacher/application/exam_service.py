@@ -6,6 +6,7 @@ import hashlib
 import json
 import random
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,8 @@ class ExamService:
     def __init__(self, db: DatabaseManager, event_bus: EventBus) -> None:
         self.db = db
         self.event_bus = event_bus
+        self._state_lock = threading.Lock()
+        self._has_running_exam: bool | None = None
 
     # ------------------------------------------------------------------
     # Question Bank & Excel Import
@@ -362,6 +365,9 @@ class ExamService:
             return self._serialize_exam(session, exam)
 
     def get_active_or_open_exam(self) -> dict[str, Any] | None:
+        with self._state_lock:
+            if self._has_running_exam is False:
+                return None
         with self.db.read_session() as session:
             exam = session.scalars(
                 select(Exam)
@@ -369,7 +375,11 @@ class ExamService:
                 .order_by(Exam.updated_at.desc())
             ).first()
             if not exam:
+                with self._state_lock:
+                    self._has_running_exam = False
                 return None
+            with self._state_lock:
+                self._has_running_exam = True
             return self._serialize_exam(session, exam)
 
     def _serialize_exam(self, session, exam: Exam) -> dict[str, Any]:
@@ -435,6 +445,8 @@ class ExamService:
                     entity_id=exam.id,
                 )
             )
+        with self._state_lock:
+            self._has_running_exam = True
         self.event_bus.publish("exam.registration_opened", {"exam_id": exam_id})
         return self.get_exam(exam_id)
 
@@ -469,6 +481,8 @@ class ExamService:
                 )
             )
 
+        with self._state_lock:
+            self._has_running_exam = True
         self.event_bus.publish("exam.started", {"exam_id": exam_id, "deadline_utc": deadline.isoformat()})
         return self.get_exam(exam_id)
 
@@ -545,6 +559,8 @@ class ExamService:
                 )
             )
 
+        with self._state_lock:
+            self._has_running_exam = None
         self.event_bus.publish("exam.finished", {"exam_id": exam_id})
         return self.get_exam(exam_id)
 
@@ -797,6 +813,144 @@ class ExamService:
                 "remaining_seconds": remaining,
                 "deadline_utc": deadline.isoformat().replace("+00:00", "Z") if deadline else None,
             }
+
+    def prepare_quizzes_for_sessions(self, exam_id: str, session_ids: list[str]) -> dict[str, QuizPayload]:
+        """Batch-build randomized QuizPayloads for all waiting sessions in one SQLite transaction."""
+        if not session_ids:
+            return {}
+        result: dict[str, QuizPayload] = {}
+        with self.db.write_session() as session:
+            exam = session.get(Exam, exam_id)
+            if not exam or exam.status != "running":
+                return {}
+
+            valid_sessions = session.scalars(
+                select(ExamSession).where(
+                    ExamSession.id.in_(session_ids),
+                    ExamSession.exam_id == exam_id,
+                )
+            ).all()
+            if not valid_sessions:
+                return {}
+            valid_sids = [s.id for s in valid_sessions]
+
+            exam_questions = session.scalars(
+                select(ExamQuestion)
+                .where(ExamQuestion.exam_id == exam.id)
+                .options(selectinload(ExamQuestion.question).selectinload(Question.options))
+                .order_by(ExamQuestion.canonical_position.asc())
+            ).all()
+            q_by_id = {eq.question_id: eq.question for eq in exam_questions}
+            target_count = len(exam_questions)
+
+            all_bank_qs = []
+            if exam.question_bank_id:
+                all_bank_qs = session.scalars(
+                    select(Question)
+                    .where(Question.question_bank_id == exam.question_bank_id, Question.active.is_(True))
+                    .options(selectinload(Question.options))
+                ).all()
+                for q in all_bank_qs:
+                    q_by_id[q.id] = q
+
+            existing_q_orders = session.scalars(
+                select(SessionQuestionOrder)
+                .where(SessionQuestionOrder.session_id.in_(valid_sids))
+                .order_by(SessionQuestionOrder.display_position.asc())
+            ).all()
+            q_orders_by_sid: dict[str, list[SessionQuestionOrder]] = {}
+            for qo in existing_q_orders:
+                q_orders_by_sid.setdefault(qo.session_id, []).append(qo)
+
+            existing_opt_orders = session.scalars(
+                select(SessionOptionOrder)
+                .where(SessionOptionOrder.session_id.in_(valid_sids))
+                .order_by(SessionOptionOrder.display_position.asc())
+            ).all()
+            opt_orders_by_sq: dict[tuple[str, str], list[SessionOptionOrder]] = {}
+            for oo in existing_opt_orders:
+                opt_orders_by_sq.setdefault((oo.session_id, oo.question_id), []).append(oo)
+
+            new_rows: list[Any] = []
+            now = _utcnow()
+            deadline = _ensure_utc(exam.deadline_utc) or now
+            remaining = max(0, int((deadline - now).total_seconds()))
+            deadline_iso = deadline.isoformat().replace("+00:00", "Z")
+
+            for sid in valid_sids:
+                s_q_orders = q_orders_by_sid.get(sid)
+                if not s_q_orders:
+                    if len(all_bank_qs) > target_count and target_count > 0:
+                        q_ids = [q.id for q in random.sample(all_bank_qs, target_count)]
+                    else:
+                        q_ids = [eq.question_id for eq in exam_questions]
+                        if exam.shuffle_questions:
+                            random.shuffle(q_ids)
+
+                    s_q_orders = []
+                    for q_pos, qid in enumerate(q_ids):
+                        qo_obj = SessionQuestionOrder(
+                            session_id=sid, question_id=qid, display_position=q_pos
+                        )
+                        new_rows.append(qo_obj)
+                        s_q_orders.append(qo_obj)
+
+                        opts = list(q_by_id[qid].options)
+                        if exam.shuffle_options:
+                            random.shuffle(opts)
+                        else:
+                            opts.sort(key=lambda o: o.display_key)
+                        s_opt_list: list[SessionOptionOrder] = []
+                        for o_pos, opt in enumerate(opts):
+                            oo_obj = SessionOptionOrder(
+                                session_id=sid,
+                                question_id=qid,
+                                option_id=opt.id,
+                                display_position=o_pos,
+                            )
+                            new_rows.append(oo_obj)
+                            s_opt_list.append(oo_obj)
+                        opt_orders_by_sq[(sid, qid)] = s_opt_list
+
+                quiz_questions: list[QuizQuestionDTO] = []
+                for qo in s_q_orders:
+                    q = q_by_id[qo.question_id]
+                    opt_map = {o.id: o for o in q.options}
+                    dto_options = [
+                        QuizOptionDTO(
+                            option_id=oo.option_id,
+                            display_position=oo.display_position,
+                            option_text=opt_map[oo.option_id].option_text,
+                        )
+                        for oo in opt_orders_by_sq.get((sid, q.id), [])
+                        if oo.option_id in opt_map
+                    ]
+                    quiz_questions.append(
+                        QuizQuestionDTO(
+                            question_id=q.id,
+                            display_position=qo.display_position,
+                            question_text=q.question_text,
+                            options=dto_options,
+                        )
+                    )
+
+                result[sid] = QuizPayload(
+                    exam_id=exam.id,
+                    exam_title=exam.title,
+                    instructions=exam.description,
+                    session_id=sid,
+                    duration_seconds=exam.duration_seconds,
+                    remaining_seconds=remaining,
+                    deadline_utc=deadline_iso,
+                    violation_threshold=exam.violation_threshold,
+                    require_explanation=exam.require_explanation,
+                    min_explanation_words=exam.min_explanation_words,
+                    questions=quiz_questions,
+                )
+
+            if new_rows:
+                session.add_all(new_rows)
+        return result
 
     def get_or_create_student_quiz(self, session_id: str) -> QuizPayload:
         """Build or load the student's randomized quiz WITHOUT any answer keys."""
@@ -1360,6 +1514,7 @@ class ExamService:
         answered_count = 0
         review_items: list[dict[str, Any]] = []
 
+        new_answers: list[StudentAnswer] = []
         for qid, (q_obj, marks) in valid_q_map.items():
             total_marks += marks
             sel_opt_id, expl_text = answer_by_q.get(qid, (None, None))
@@ -1402,7 +1557,7 @@ class ExamService:
                 sa.submission_id = sub.id
                 sa.received_at = _utcnow()
             else:
-                session.add(
+                new_answers.append(
                     StudentAnswer(
                         session_id=exam_session.id,
                         question_id=qid,
@@ -1411,6 +1566,8 @@ class ExamService:
                         submission_id=sub.id,
                     )
                 )
+        if new_answers:
+            session.add_all(new_answers)
 
         exam_session.status = final_status
         exam_session.pause_reason = None
@@ -1728,4 +1885,6 @@ class ExamService:
 
     def clear_database(self) -> None:
         self.db.clear_all_data()
+        with self._state_lock:
+            self._has_running_exam = False
         self.event_bus.publish("database.cleared", {})

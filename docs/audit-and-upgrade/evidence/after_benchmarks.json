@@ -1,0 +1,100 @@
+{
+  "sidecars": {
+    "teacher_cold_ms": 5449.65,
+    "teacher_warm_ms": 2838.96,
+    "student_cold_ms": 3671.83,
+    "student_warm_ms": 1704.43
+  },
+  "load_levels": [
+    {
+      "clients": 1,
+      "excel_import_ms": 3793.02,
+      "create_exam_ms": 26.2,
+      "reg_total_ms": 41.39,
+      "reg_p50_ms": 40.35,
+      "reg_p95_ms": 40.35,
+      "quiz_delivery_total_ms": 95.8,
+      "live_candidates_ms": 11.49,
+      "sub_total_ms": 106.04,
+      "sub_p50_ms": 101.17,
+      "sub_p95_ms": 101.17,
+      "results_query_ms": 57.49,
+      "export_xlsx_ms": 72.07
+    },
+    {
+      "clients": 5,
+      "excel_import_ms": 197.39,
+      "create_exam_ms": 15.85,
+      "reg_total_ms": 41.82,
+      "reg_p50_ms": 30.15,
+      "reg_p95_ms": 36.28,
+      "quiz_delivery_total_ms": 92.13,
+      "live_candidates_ms": 7.19,
+      "sub_total_ms": 311.93,
+      "sub_p50_ms": 252.35,
+      "sub_p95_ms": 294.37,
+      "results_query_ms": 14.76,
+      "export_xlsx_ms": 58.17
+    },
+    {
+      "clients": 10,
+      "excel_import_ms": 162.57,
+      "create_exam_ms": 23.98,
+      "reg_total_ms": 135.22,
+      "reg_p50_ms": 79.02,
+      "reg_p95_ms": 95.8,
+      "quiz_delivery_total_ms": 125.43,
+      "live_candidates_ms": 7.97,
+      "sub_total_ms": 592.11,
+      "sub_p50_ms": 446.91,
+      "sub_p95_ms": 564.56,
+      "results_query_ms": 16.9,
+      "export_xlsx_ms": 68.96
+    },
+    {
+      "clients": 20,
+      "excel_import_ms": 162.17,
+      "create_exam_ms": 13.3,
+      "reg_total_ms": 214.22,
+      "reg_p50_ms": 92.68,
+      "reg_p95_ms": 173.47,
+      "quiz_delivery_total_ms": 229.3,
+      "live_candidates_ms": 8.66,
+      "sub_total_ms": 1383.26,
+      "sub_p50_ms": 1023.35,
+      "sub_p95_ms": 1300.8,
+      "results_query_ms": 26.54,
+      "export_xlsx_ms": 108.12
+    },
+    {
+      "clients": 30,
+      "excel_import_ms": 146.82,
+      "create_exam_ms": 10.82,
+      "reg_total_ms": 398.85,
+      "reg_p50_ms": 147.63,
+      "reg_p95_ms": 331.02,
+      "quiz_delivery_total_ms": 304.91,
+      "live_candidates_ms": 11.9,
+      "sub_total_ms": 2044.63,
+      "sub_p50_ms": 1571.58,
+      "sub_p95_ms": 1811.45,
+      "results_query_ms": 32.58,
+      "export_xlsx_ms": 149.31
+    },
+    {
+      "clients": 50,
+      "excel_import_ms": 162.78,
+      "create_exam_ms": 12.52,
+      "reg_total_ms": 558.81,
+      "reg_p50_ms": 193.57,
+      "reg_p95_ms": 353.22,
+      "quiz_delivery_total_ms": 561.99,
+      "live_candidates_ms": 14.22,
+      "sub_total_ms": 3833.26,
+      "sub_p50_ms": 1796.79,
+      "sub_p95_ms": 2273.09,
+      "results_query_ms": 57.73,
+      "export_xlsx_ms": 148.87
+    }
+  ]
+}

@@ -39,6 +39,8 @@ class DatabaseManager:
             cursor.execute("PRAGMA journal_mode=WAL;")
             cursor.execute("PRAGMA synchronous=NORMAL;")
             cursor.execute("PRAGMA busy_timeout=5000;")
+            cursor.execute("PRAGMA cache_size=-16000;")
+            cursor.execute("PRAGMA temp_store=MEMORY;")
             cursor.close()
 
     def init_schema(self) -> None:
