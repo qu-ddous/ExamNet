@@ -4,6 +4,12 @@
 **Architecture:** Hybrid Modular Client-Server (Electron + React + TypeScript + Python 3.14 Sidecars)  
 **Network:** 100% Offline Local LAN (TCP with exact 10-byte `zfill(10)` framing + optional UDP discovery)
 
+## Documentation
+
+- **Complete Guide (Everything in One Place):** [docs/COMPLETE_USER_AND_TECHNICAL_GUIDE.md](docs/COMPLETE_USER_AND_TECHNICAL_GUIDE.md)
+- **Technical Architecture Report:** [docs/TECHNICAL_REPORT.md](docs/TECHNICAL_REPORT.md)
+- **Specifications:** `docs/01_PRODUCT_BLUEPRINT.md` through `docs/08_BUILD_AND_DEPLOYMENT.md`
+
 ## Features
 
 - **Teacher Station (`examnet-teacher-service` + Electron UI):**
