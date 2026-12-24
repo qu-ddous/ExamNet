@@ -1,0 +1,20 @@
+{
+  "python_imports_ms": {
+    "fastapi": 600.71,
+    "sqlalchemy": 482.95
+  },
+  "sidecars": {
+    "teacher_warm": {
+      "role": "teacher",
+      "health_ready_ms": 2350.08
+    },
+    "student_warm": {
+      "role": "student",
+      "health_ready_ms": 1419.89
+    }
+  },
+  "electron_window": {
+    "exe": "ExamNet Student.exe",
+    "first_window_ms": -1.0
+  }
+}

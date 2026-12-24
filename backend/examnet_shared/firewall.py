@@ -76,6 +76,19 @@ def ensure_firewall_rules_on_startup(role: str, tcp_port: int = 9000, udp_port: 
     """Automatically prompt UAC once on first packaged launch if ExamNet firewall rules are missing."""
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return
+    import os
+
+    marker_dir = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "ExamNet" / role
+    marker_file = marker_dir / ".firewall_checked"
+    if marker_file.exists():
+        return
+
     check_name = f"ExamNet Teacher TCP {tcp_port}" if role == "teacher" else "ExamNet Student App In"
     if not firewall_rule_exists(check_name):
-        add_firewall_rules(role, tcp_port=tcp_port, udp_port=udp_port)
+        res = add_firewall_rules(role, tcp_port=tcp_port, udp_port=udp_port)
+        if res.get("ok"):
+            marker_dir.mkdir(parents=True, exist_ok=True)
+            marker_file.write_text("ok", encoding="utf-8")
+    else:
+        marker_dir.mkdir(parents=True, exist_ok=True)
+        marker_file.write_text("ok", encoding="utf-8")

@@ -42,7 +42,8 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "assets/**/*"
     ],
     "extraResources": [
       {
@@ -50,7 +51,18 @@
         "to": "sidecars"
       }
     ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerIcon": "assets/ExamNet_Desktop_Icon.ico",
+      "uninstallerIcon": "assets/ExamNet_Desktop_Icon.ico",
+      "installerHeaderIcon": "assets/ExamNet_Desktop_Icon.ico"
+    },
     "win": {
+      "icon": "assets/ExamNet_Desktop_Icon.ico",
       "target": [
         "nsis",
         "portable"

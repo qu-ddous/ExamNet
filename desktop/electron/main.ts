@@ -1,18 +1,36 @@
 import { app, BrowserWindow, globalShortcut, ipcMain } from "electron";
-import { ChildProcess, execFileSync, spawn } from "node:child_process";
+import { ChildProcess, execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 
 type Role = "teacher" | "student" | "selector";
 
+const tAppStart = performance.now();
+const startupTimings: Record<string, number> = { app_start_ms: 0 };
+
 let mainWindow: BrowserWindow | null = null;
 let sidecarProc: ChildProcess | null = null;
 let kioskActive = false;
+let sidecarReady = false;
 
 const localApiToken = crypto.randomBytes(24).toString("hex");
 let teacherApiPort = 18421;
 let studentApiPort = 18422;
+
+function resolveIconPath(): string {
+  const ico = path.join(app.getAppPath(), "assets", "ExamNet_Desktop_Icon.ico");
+  if (fs.existsSync(ico)) return ico;
+  return path.join(app.getAppPath(), "assets", "ExamNet_Desktop_Icon.png");
+}
+
+function sendStartupStage(stage: string, detail: string, ready = false): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("examnet:startup-stage", { stage, detail, ready, timings: startupTimings });
+  }
+}
 
 function findFreePort(preferred: number): Promise<number> {
   return new Promise((resolve) => {
@@ -30,6 +48,41 @@ function findFreePort(preferred: number): Promise<number> {
     srv.listen(preferred, "127.0.0.1", () => {
       srv.close(() => resolve(preferred));
     });
+  });
+}
+
+function killStaleSidecarAsync(exeName: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile("taskkill", ["/F", "/IM", exeName], { windowsHide: true }, () => resolve());
+  });
+}
+
+function pollSidecarHealth(port: number, timeoutMs = 20000): Promise<boolean> {
+  const start = performance.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      const req = http.get(`http://127.0.0.1:${port}/health`, { timeout: 400 }, (res) => {
+        res.resume();
+        if (res.statusCode === 200) {
+          resolve(true);
+          return;
+        }
+        retry();
+      });
+      req.on("error", retry);
+      req.on("timeout", () => {
+        req.destroy();
+        retry();
+      });
+    };
+    const retry = () => {
+      if (performance.now() - start > timeoutMs) {
+        resolve(false);
+      } else {
+        setTimeout(check, 60);
+      }
+    };
+    check();
   });
 }
 
@@ -62,13 +115,22 @@ function stopSidecar(): void {
 }
 
 async function startSidecar(role: "teacher" | "student"): Promise<void> {
+  sidecarReady = false;
   stopSidecar();
-  if (role === "teacher") {
-    teacherApiPort = await findFreePort(18421);
-  } else {
-    studentApiPort = await findFreePort(18422);
-  }
-  const isPackaged = app.isPackaged;
+  sendStartupStage("Starting Local Services", "Allocating local loopback bridge...");
+
+  const preferred = role === "teacher" ? 18421 : 18422;
+  const dirName = role === "teacher" ? "examnet-teacher-service" : "examnet-student-agent";
+  const exeName = `${dirName}.exe`;
+
+  const [port] = await Promise.all([
+    findFreePort(preferred),
+    app.isPackaged ? killStaleSidecarAsync(exeName) : Promise.resolve(),
+  ]);
+
+  if (role === "teacher") teacherApiPort = port;
+  else studentApiPort = port;
+
   const env = {
     ...process.env,
     EXAMNET_LOCAL_TOKEN: localApiToken,
@@ -76,15 +138,9 @@ async function startSidecar(role: "teacher" | "student"): Promise<void> {
     EXAMNET_STUDENT_API_PORT: String(studentApiPort),
   };
 
-  if (isPackaged) {
-    const dirName = role === "teacher" ? "examnet-teacher-service" : "examnet-student-agent";
-    const exeName = `${dirName}.exe`;
-    // Clean up any orphaned sidecar from a previous session so port 9000 is always free
-    try {
-      execFileSync("taskkill", ["/F", "/IM", exeName], { stdio: "ignore", windowsHide: true });
-    } catch {
-      // ignore if not running
-    }
+  startupTimings.sidecar_spawn_ms = Math.round(performance.now() - tAppStart);
+
+  if (app.isPackaged) {
     const exePath = path.join(process.resourcesPath, "sidecars", dirName, exeName);
     sidecarProc = spawn(exePath, [], { env, stdio: "ignore", windowsHide: true });
   } else {
@@ -104,6 +160,21 @@ async function startSidecar(role: "teacher" | "student"): Promise<void> {
       mainWindow.webContents.send("examnet:sidecar-exit", { role, code });
     }
   });
+
+  sendStartupStage(
+    "Connecting to Local Bridge",
+    role === "teacher" ? "Starting Teacher TCP server & SQLite..." : "Initializing Student LAN agent..."
+  );
+
+  const ok = await pollSidecarHealth(port);
+  startupTimings.sidecar_health_ms = Math.round(performance.now() - tAppStart);
+  sidecarReady = ok;
+
+  if (ok) {
+    sendStartupStage("Ready", "All ExamNet local services online.", true);
+  } else {
+    sendStartupStage("Service Timeout", "Local service did not respond in time.", false);
+  }
 }
 
 function setKioskMode(enabled: boolean): void {
@@ -121,17 +192,23 @@ function setKioskMode(enabled: boolean): void {
   }
 }
 
-async function createWindow(): Promise<void> {
-  if (currentRole === "teacher" || currentRole === "student") {
-    await startSidecar(currentRole);
-  }
+function createWindow(): void {
+  const iconPath = resolveIconPath();
+  const appTitle =
+    currentRole === "teacher"
+      ? "ExamNet Teacher — Offline Assessment Server"
+      : currentRole === "student"
+      ? "ExamNet Student — Offline Secure Quiz Client"
+      : "ExamNet — Offline Secure Quiz System";
 
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 1080,
     minHeight: 700,
-    title: "ExamNet — Offline Secure Quiz System",
+    show: false,
+    title: appTitle,
+    icon: iconPath,
     backgroundColor: "#F4F6FB",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -140,13 +217,21 @@ async function createWindow(): Promise<void> {
       sandbox: true,
     },
   });
+  startupTimings.window_created_ms = Math.round(performance.now() - tAppStart);
+
+  mainWindow.once("ready-to-show", () => {
+    startupTimings.ready_to_show_ms = Math.round(performance.now() - tAppStart);
+    mainWindow?.show();
+    if (currentRole === "teacher" || currentRole === "student") {
+      void startSidecar(currentRole);
+    }
+  });
 
   // Best-effort keyboard & focus lockdown while Student exam is active
   mainWindow.webContents.on("before-input-event", (event, input) => {
     if (!kioskActive) return;
 
     const key = input.key.toLowerCase();
-    // Documented Teacher Exit shortcut: Ctrl+Shift+Q
     if (input.control && input.shift && key === "q") {
       event.preventDefault();
       mainWindow?.webContents.send("examnet:teacher-exit-requested");
@@ -194,12 +279,16 @@ async function createWindow(): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  startupTimings.app_ready_ms = Math.round(performance.now() - tAppStart);
+
   ipcMain.handle("examnet:get-bootstrap", () => ({
     role: currentRole,
     token: localApiToken,
     teacherApiUrl: `http://127.0.0.1:${teacherApiPort}`,
     studentApiUrl: `http://127.0.0.1:${studentApiPort}`,
     isPackaged: app.isPackaged,
+    sidecarReady,
+    timings: startupTimings,
   }));
 
   ipcMain.handle("examnet:select-role", async (_ev, role: "teacher" | "student") => {

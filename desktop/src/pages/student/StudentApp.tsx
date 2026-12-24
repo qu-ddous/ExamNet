@@ -855,9 +855,11 @@ export const StudentApp: React.FC = () => {
     <div className="min-h-screen bg-[#F4F6FB] flex flex-col">
       <header className="h-14 bg-[#131B2E] text-white px-6 flex items-center justify-between">
         <div className="flex items-center gap-2.5 font-bold text-sm">
-          <div className="h-8 w-8 rounded-lg bg-indigo-600 flex items-center justify-center">
-            <ShieldCheck className="h-4 w-4 text-white" />
-          </div>
+          <img
+            src="./ExamNet_Desktop_Icon.png"
+            alt="ExamNet"
+            className="h-8 w-8 rounded-lg object-contain"
+          />
           <span>ExamNet Student Client</span>
         </div>
         <div className="flex items-center gap-3">

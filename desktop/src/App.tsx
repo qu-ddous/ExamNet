@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { GraduationCap, Server, ShieldCheck } from "lucide-react";
+import { GraduationCap, Server } from "lucide-react";
+import { StartupSplash } from "./components/StartupSplash";
 import { studentApi, teacherApi } from "./services/api";
 import { TeacherApp } from "./pages/teacher/TeacherApp";
 import { StudentApp } from "./pages/student/StudentApp";
@@ -41,40 +42,62 @@ export class ErrorBoundary extends React.Component<
 
 export const App: React.FC = () => {
   const [role, setRole] = useState<AppRole | null>(null);
+  const [ready, setReady] = useState(false);
+  const [stage, setStage] = useState("Starting ExamNet...");
+  const [detail, setDetail] = useState("Initializing application window...");
 
   useEffect(() => {
+    let unsub: (() => void) | undefined;
     const init = async () => {
       if (window.examnet) {
+        unsub = window.examnet.onStartupStage((ev) => {
+          setStage(ev.stage);
+          setDetail(ev.detail);
+          if (ev.ready) {
+            window.examnet?.getBootstrap().then((b) => {
+              teacherApi.configure(b.teacherApiUrl, b.token);
+              studentApi.configure(b.studentApiUrl, b.token);
+              setReady(true);
+            });
+          }
+        });
         const boot = await window.examnet.getBootstrap();
         teacherApi.configure(boot.teacherApiUrl, boot.token);
         studentApi.configure(boot.studentApiUrl, boot.token);
         setRole(boot.role);
+        if (boot.role === "selector" || boot.sidecarReady) {
+          setReady(true);
+        } else {
+          setStage("Starting Local Services...");
+          setDetail("Preparing local database and LAN bridge...");
+        }
       } else {
-        // Browser-only dev fallback
         const params = new URLSearchParams(window.location.search);
         const r = params.get("role");
         setRole(r === "teacher" || r === "student" ? r : "selector");
+        setReady(true);
       }
     };
     init();
+    return () => unsub?.();
   }, []);
 
   const chooseRole = async (chosen: "teacher" | "student") => {
+    setRole(chosen);
     if (window.examnet) {
+      setReady(false);
+      setStage("Starting Local Services...");
+      setDetail(`Launching ExamNet ${chosen} service...`);
       await window.examnet.selectRole(chosen);
       const boot = await window.examnet.getBootstrap();
       teacherApi.configure(boot.teacherApiUrl, boot.token);
       studentApi.configure(boot.studentApiUrl, boot.token);
+      setReady(true);
     }
-    setRole(chosen);
   };
 
-  if (!role) {
-    return (
-      <div className="h-screen flex items-center justify-center bg-[#131B2E] text-white text-sm">
-        Initializing ExamNet...
-      </div>
-    );
+  if (!role || (!ready && role !== "selector")) {
+    return <StartupSplash stage={stage} detail={detail} />;
   }
 
   if (role === "teacher") return <ErrorBoundary><TeacherApp /></ErrorBoundary>;
@@ -83,9 +106,12 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#131B2E] flex items-center justify-center p-6">
       <div className="max-w-2xl w-full space-y-6 text-center">
-        <div className="inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-white/10 text-indigo-300 text-xs font-semibold">
-          <ShieldCheck className="h-4 w-4" />
-          <span>ExamNet • Offline Multi-Client Secure Quiz System</span>
+        <div className="flex justify-center">
+          <img
+            src="./ExamNet_Desktop_Icon.png"
+            alt="ExamNet Logo"
+            className="h-20 w-20 rounded-2xl shadow-2xl object-contain"
+          />
         </div>
         <h1 className="text-3xl font-bold text-white tracking-tight">Select Station Role</h1>
         <p className="text-sm text-slate-300 max-w-lg mx-auto">

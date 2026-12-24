@@ -48,9 +48,11 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         {/* Brand Header */}
         <div className="flex items-center justify-between px-4 h-16 border-b border-white/10">
           <div className="flex items-center gap-3 overflow-hidden">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center shadow-lg shadow-indigo-500/25 shrink-0">
-              <ShieldCheck className="h-5 w-5 text-white" />
-            </div>
+            <img
+              src="./ExamNet_Desktop_Icon.png"
+              alt="ExamNet"
+              className="h-9 w-9 rounded-xl shadow-lg shadow-indigo-500/20 shrink-0 object-contain"
+            />
             {!collapsed && (
               <div className="min-w-0">
                 <div className="font-bold text-sm tracking-tight truncate">{appName}</div>

@@ -6,6 +6,8 @@ export interface ExamNetBootstrap {
   teacherApiUrl: string;
   studentApiUrl: string;
   isPackaged: boolean;
+  sidecarReady: boolean;
+  timings: Record<string, number>;
 }
 
 contextBridge.exposeInMainWorld("examnet", {
@@ -15,6 +17,16 @@ contextBridge.exposeInMainWorld("examnet", {
   setKioskMode: (enabled: boolean): Promise<{ kioskActive: boolean }> =>
     ipcRenderer.invoke("examnet:set-kiosk", enabled),
   confirmTeacherExit: (): Promise<void> => ipcRenderer.invoke("examnet:teacher-exit-confirm"),
+  onStartupStage: (
+    cb: (data: { stage: string; detail: string; ready: boolean; timings: Record<string, number> }) => void
+  ) => {
+    const listener = (
+      _e: unknown,
+      data: { stage: string; detail: string; ready: boolean; timings: Record<string, number> }
+    ) => cb(data);
+    ipcRenderer.on("examnet:startup-stage", listener);
+    return () => ipcRenderer.removeListener("examnet:startup-stage", listener);
+  },
   onViolationEvent: (cb: (data: { type: string; detail: string }) => void) => {
     const listener = (_e: unknown, data: { type: string; detail: string }) => cb(data);
     ipcRenderer.on("examnet:violation-event", listener);
