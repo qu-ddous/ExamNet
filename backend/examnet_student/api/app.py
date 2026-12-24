@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from examnet_shared.config import StudentConfig
 from examnet_shared.discovery import discover_teacher_hosts
-from examnet_shared.firewall import add_firewall_rules
+from examnet_shared.firewall import add_firewall_rules, ensure_firewall_rules_on_startup
 from examnet_shared.logging_config import setup_logging
 from examnet_student.network.tcp_client import StudentTCPClient
 from examnet_teacher.events import EventBus
@@ -68,6 +68,9 @@ def create_student_app(config: StudentConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         logger.info("Student sidecar starting on 127.0.0.1:%s", cfg.local_api_port)
+        asyncio.get_running_loop().run_in_executor(
+            None, ensure_firewall_rules_on_startup, "student", 9000, cfg.udp_discovery_port
+        )
         yield
         logger.info("Student sidecar shutting down")
         client.disconnect()

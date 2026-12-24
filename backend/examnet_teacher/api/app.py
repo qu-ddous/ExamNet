@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from examnet_shared.config import TeacherConfig
 from examnet_shared.discovery import UdpDiscoveryResponder, get_local_lan_ips
 from examnet_shared.errors import ExamNetError
-from examnet_shared.firewall import add_firewall_rules
+from examnet_shared.firewall import add_firewall_rules, ensure_firewall_rules_on_startup
 from examnet_shared.logging_config import setup_logging
 from examnet_teacher.application.exam_service import ExamService
 from examnet_teacher.database.session import DatabaseManager
@@ -117,6 +117,9 @@ def create_teacher_app(config: TeacherConfig | None = None) -> FastAPI:
                     pass
 
         watcher_task = asyncio.create_task(_deadline_watcher())
+        asyncio.get_running_loop().run_in_executor(
+            None, ensure_firewall_rules_on_startup, "teacher", cfg.tcp_port, cfg.udp_discovery_port
+        )
         yield
         watcher_task.cancel()
         logger.info("Teacher sidecar shutting down")

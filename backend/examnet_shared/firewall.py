@@ -54,3 +54,28 @@ def add_firewall_rules(role: str, tcp_port: int = 9000, udp_port: int = 9001) ->
         }
     except Exception as exc:
         return {"ok": False, "message": str(exc)}
+
+
+def firewall_rule_exists(rule_name: str) -> bool:
+    """Check silently without UAC whether a named Windows Firewall rule already exists."""
+    if sys.platform != "win32":
+        return True
+    try:
+        proc = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def ensure_firewall_rules_on_startup(role: str, tcp_port: int = 9000, udp_port: int = 9001) -> None:
+    """Automatically prompt UAC once on first packaged launch if ExamNet firewall rules are missing."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    check_name = f"ExamNet Teacher TCP {tcp_port}" if role == "teacher" else "ExamNet Student App In"
+    if not firewall_rule_exists(check_name):
+        add_firewall_rules(role, tcp_port=tcp_port, udp_port=udp_port)
